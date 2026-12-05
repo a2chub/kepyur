@@ -23,4 +23,13 @@ void decode_frame(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *
 // other: threads may decode different rows of one frame at the same time.
 void decode_rows(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof = nullptr);
 
+// Explicit single-picture layouts observed on a Nano 90 + Race V3. Supply up to max_cells bytes in
+// sending order and width * height * 4 output bytes. Missing cells are zero-filled, excess cells ignored.
+struct PictureLayout {
+  int width, height;
+  size_t max_cells;
+  void (*decode)(const uint8_t *cells, size_t n_cells, uint8_t *rgbx);
+};
+extern const PictureLayout NANO_720P60, NANO_540P90, NANO_540P60;
+
 }  // namespace hdz

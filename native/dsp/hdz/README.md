@@ -19,6 +19,21 @@ samples ─▶ front end (dsp/frontend) ─▶ picture stream, 1 byte per cell �
 (adapter + threads) around it, `jni/` the Android app's native side (app: `android/`, design
 `docs/superpowers/specs/2026-11-20-android-app-design.md`); `tools/` holds the desktop programs; `tests/` the checks.
 
+## Replaying a single Nano 90 picture
+
+`hdz_replay --picture 540p90 frame.cells > frame.rgbx` decodes one demodulated picture in sending order
+(one byte per cell, low four bits). Select a layout explicitly. These were observed on a Nano 90 with a Race V3.
+
+| Mode | RGBX size | Cells per 16 × 8 unit (Y, Y, Cb, Cr) |
+|---|---|---|
+| `720p60` | 960 × 720 | 20, 20, 8, 8 |
+| `540p90` | 720 × 540 | 23, 23, 10, 10 |
+| `540p60` | 720 × 540 | 22, 22, 9, 9 |
+
+Supply the cells of a single frame without headers or inter-frame padding. Missing cells decode as zeros.
+Only the first four lines of the last block row are visible at 540p. The IQ front end, live receiver and
+fixed-size `--from-bits` dumps still use the original 62-cell 720p layout.
+
 ## Build and test
 
 ```

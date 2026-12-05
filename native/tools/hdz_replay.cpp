@@ -3,6 +3,7 @@
 //   hdz_replay --coef-from-bits CELLS_FILE FRAME OUT_PREFIX   coefficients of one frame of a picture-stream dump
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--avg N] [--chunk PAIRS]
 //       load the recording into memory, decode it three times, print the best speed and the time per stage
+//   hdz_replay --picture MODE CELLS_FILE                     one Nano 90 picture (720p60, 540p90 or 540p60) to stdout
 //   hdz_replay --from-bits CELLS_FILE [--frame N]             RGBX frames (960 x 720 x 4) of a dump to stdout
 //   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--frames | --bits OUT]
 //       decode a 40 MS/s recording, read and pushed in chunks of PAIRS (default 65536); prints the status and the
@@ -80,6 +81,25 @@ int from_bits(const char *cells_file, long only) {
   }
   std::fclose(f);
   if (n == 0) die("no such frame in ", cells_file);
+  return 0;
+}
+
+int picture(const std::string &mode, const char *path) {
+  const hdz::PictureLayout *layout;
+  if (mode == "720p60") layout = &hdz::NANO_720P60;
+  else if (mode == "540p90") layout = &hdz::NANO_540P90;
+  else if (mode == "540p60") layout = &hdz::NANO_540P60;
+  else die("expected 720p60, 540p90 or 540p60, got ", mode.c_str());
+
+  FILE *f = std::fopen(path, "rb");
+  if (!f) die("cannot open ", path);
+  std::vector<uint8_t> cells(layout->max_cells + 1), rgbx(size_t(layout->width) * layout->height * 4);
+  const size_t n = std::fread(cells.data(), 1, cells.size(), f);
+  if (std::ferror(f)) die("cannot read ", path);
+  std::fclose(f);
+  if (!n || n > layout->max_cells) die("expected one nonempty picture in ", path);
+  layout->decode(cells.data(), n, rgbx.data());
+  if (std::fwrite(rgbx.data(), 1, rgbx.size(), stdout) != rgbx.size()) die("cannot write frame");
   return 0;
 }
 
@@ -251,6 +271,10 @@ int bench(const Args &a) {
 }  // namespace
 
 int main(int argc, char **argv) {
+  if (argc >= 2 && !std::strcmp(argv[1], "--picture")) {
+    if (argc != 4) die("usage: hdz_replay --picture {720p60|540p90|540p60} CELLS_FILE");
+    return picture(argv[2], argv[3]);
+  }
   if (argc == 5 && !std::strcmp(argv[1], "--coef-from-bits")) return coef_from_bits(argv[2], std::atol(argv[3]), argv[4]);
   if ((argc == 3 || (argc == 5 && !std::strcmp(argv[3], "--frame"))) && !std::strcmp(argv[1], "--from-bits"))
     return from_bits(argv[2], argc == 5 ? std::atol(argv[4]) : -1);
@@ -275,5 +299,5 @@ int main(int argc, char **argv) {
     }
     return a.bench ? bench(a) : replay(a);
   }
-  die("usage: hdz_replay --coef-from-bits CELLS_FILE FRAME OUT_PREFIX | --from-bits CELLS_FILE [--frame N] | REC.cs16 [--b REC-b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames | --bits OUT]");
+  die("usage: hdz_replay --picture MODE CELLS_FILE | --coef-from-bits CELLS_FILE FRAME OUT_PREFIX | --from-bits CELLS_FILE [--frame N] | REC.cs16 [--b REC-b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames | --bits OUT]");
 }

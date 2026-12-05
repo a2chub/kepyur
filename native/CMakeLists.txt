@@ -111,7 +111,10 @@ if(NOT ANDROID)
   target_link_libraries(hdz_queue PRIVATE hdz_dsp)
   target_compile_options(hdz_queue PRIVATE -O2 -Wall -Wextra)
 
-  # HDZero's checks read kepyur-hd's recordings and Python reference (89 GB, not in any repository): they are
+  add_test(NAME hdz_picture COMMAND ${PY} ${T}/check_picture.py $<TARGET_FILE:hdz_replay>)
+  set_tests_properties(hdz_picture PROPERTIES LABELS kp)
+
+  # The other HDZero checks read kepyur-hd's recordings and Python reference (89 GB, not in any repository): they are
   # only there where that directory is
   set(KEPYUR_HDZ_SPIKE "${KEPYUR_ROOT}/../kepyur-hd/spike" CACHE PATH "kepyur-hd's spike directory (recordings, reference)")
   set(HDZ_TESTS "")
