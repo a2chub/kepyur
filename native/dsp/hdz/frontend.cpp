@@ -483,29 +483,29 @@ void FrontEnd::track(const FrameFn &on_frame) {
       return;
     }
     // the band, with the ramp and exp(-i (c + g K)) in one turn: exp(i (A + B j)). Straight into the equalizer's
-    // EqIn; e, ex[antenna]: the same by bin
+    // EqIn. Index each band relative to its first FFT bin.
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
-    cf *const e = in.band - B0;
-    cf *const ex[2] = {e, ants_ == 2 ? in.band_b - B0 : nullptr};
+    cf *const e = in.band;
+    cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
     {
       const int b0 = bin(-444), nb = bin(444) + 1 - b0, lo = N / 2 - b0;  // lo bins below the FFT's middle
       const double B = wph - g, A = -wph * (N / 2) - c - g * carrier(0);
       ramp(cr_.data(), ci_.data(), nb, A + B * b0, B);
       for (int x = 0; x < ants_; x++) {
-        float *o = reinterpret_cast<float *>(ex[x] + b0);
+        float *o = reinterpret_cast<float *>(ex[x]);
         turn_to(&tr_[x][N - lo], &ti_[x][N - lo], cr_.data(), ci_.data(), o, lo);
         turn_to(tr_[x].data(), ti_[x].data(), &cr_[lo], &ci_[lo], o + 2 * lo, nb - lo);
       }
     }
     if (good)
       for (int x = 0; x < ants_; x++)
-        for (int i = 0; i < 24; i++) pref_[x][i] += (ex[x][LAY.pil[i]] - pref_[x][i]) * (1.0f / 64);
+        for (int i = 0; i < 24; i++) pref_[x][i] += (ex[x][LAY.pil[i] - B0] - pref_[x][i]) * (1.0f / 64);
     // what each antenna's noise is, from the carriers that carry nothing: for the status, and with two antennas the
     // equalizer's weights
     for (int x = 0; x < ants_; x++) {
       float pw = 0;
-      for (int i = 0; i < LAY.n_hole; i++) pw += std::norm(ex[x][bin(LAY.hole[i])]);
+      for (int i = 0; i < LAY.n_hole; i++) pw += std::norm(ex[x][bin(LAY.hole[i]) - B0]);
       pw /= float(LAY.n_hole);
       noise_[x] = noise_[x] < 0 ? pw : noise_[x] + (pw - noise_[x]) * (1.0f / 64);
     }
@@ -529,9 +529,9 @@ void FrontEnd::track(const FrameFn &on_frame) {
     float best = -1;
     for (int b = 0; ask && b < 4; b++) {
       float pw[28], med = 0;  // the two middle values' sum, found by rank (counting vectorises, a sort does not)
-      for (int n = 0; n < 28; n++) pw[n] = std::norm(e[LAY.comb[b + 4 * n]]);
+      for (int n = 0; n < 28; n++) pw[n] = std::norm(e[LAY.comb[b + 4 * n] - B0]);
       if (ants_ == 2)
-        for (int n = 0; n < 28; n++) pw[n] += std::norm(ex[1][LAY.comb[b + 4 * n]]);
+        for (int n = 0; n < 28; n++) pw[n] += std::norm(ex[1][LAY.comb[b + 4 * n] - B0]);
       for (int i = 0; i < 28; i++) {
         int rank = 0;
         for (int j = 0; j < 28; j++) rank += pw[j] < pw[i];  // (equal powers: the median may be off; it is only a vote)
@@ -546,7 +546,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     const int ph = int(((best_off - int(sym_in_ % 4)) % 4 + 4) % 4);
     win_ph_[sym_in_ % avg_] = uint8_t(ph);
     for (int x = 0; x < ants_; x++)
-      for (int n = ph; n < 112; n += 4) h2_sum_[x][n] += std::complex<double>(sq[x][n / 4] = ex[x][LAY.comb[n]] * ex[x][LAY.comb[n]]);
+      for (int n = ph; n < 112; n += 4) h2_sum_[x][n] += std::complex<double>(sq[x][n / 4] = ex[x][LAY.comb[n] - B0] * ex[x][LAY.comb[n] - B0]);
     for (int n = ph; n < 112; n += 4) h2_cnt_[n]++;
     sym_in_++;
     // the window holds symbols sym_in_ - avg_ .. sym_in_ - 1: the equalizer takes the one at its centre, with these
