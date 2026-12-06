@@ -15,7 +15,8 @@
 //                                           ROWS: HDZero's strip size in picture rows, 10 unless given);
 //                                           --frames still writes whole pictures, each put together from its strips
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
-//                                           (HDZero: 960x720)
+//                                           (HDZero: 960x720 or 720x540)
+//   ... --format legacy|720p60|540p90|540p60|auto   HDZero format (legacy by default)
 // Status JSON goes to stderr once a second.
 #include <atomic>
 #include <chrono>
@@ -41,6 +42,9 @@ int main(int argc, char **argv) {
   const auto is_hdz = [](const std::string &v) { return v == "hdz" || v == "hdzero"; };
   std::string rec_prefix;
   int rate = 1;
+#if KP_HDZ
+  hdz::Format format = hdz::Format::Legacy;
+#endif
   Diversity diversity = Diversity::One;
   bool frames = false, strips = false;
   int strip_rows = 0;
@@ -51,6 +55,14 @@ int main(int argc, char **argv) {
       const std::string v = i + 1 < argc ? argv[i + 1] : "";
       if (v == "analog" || v == "both" || is_hdz(v)) systems = v == "analog" ? kAnalog : v == "both" ? kBoth : kHdz, i++;
     }
+#if KP_HDZ
+    else if (k == "--format" && i + 1 < argc) {
+      if (!hdz::parse_format(argv[++i], format)) {
+        std::fprintf(stderr, "unknown HDZero format %s\n", argv[i]);
+        return 2;
+      }
+    }
+#endif
     else if (k == "--kind" && i + 1 < argc) kind = is_hdz(argv[++i]) ? Kind::Hdz : Kind::Analog;
     else if (k == "--gain" && i + 1 < argc) gain = std::string(argv[++i]) == "auto" ? Radio::kGainAuto : std::atof(argv[i]);
     else if (k == "--watch" && i + 1 < argc) { mode = "watch"; mhz = std::atof(argv[++i]); }
@@ -70,7 +82,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --test RATE_SEL "
-                           "SECONDS] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [-v]\n");
       return 2;
     }
   }
@@ -93,6 +105,9 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "open failed: %s\n", e.what());
     return 1;
   }
+#if KP_HDZ
+  radio.set_hdz_format(format);
+#endif
   radio.set_diversity(diversity);
   radio.set_gain(gain);
   radio.set_strips(strips);

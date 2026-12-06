@@ -39,6 +39,11 @@ export function makePrefs(storage) {
   if (old !== undefined) try { storage?.removeItem('kepyur.lastMhz'); } catch {}
 
   return {
+    get hdzFormat() {
+      const v = read('hdz_format');
+      return Number.isInteger(v) && v >= 0 && v <= 4 ? v : 0;
+    },
+    set hdzFormat(v) { write('hdz_format', v); },
     get comb() { return bool('comb', false); },
     set comb(v) { write('comb', !!v); },
     /** "combine" | "best" */

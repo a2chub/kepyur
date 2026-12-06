@@ -7,6 +7,19 @@ function memory(init = {}) {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m };
 }
 
+test('HDZero defaults to Legacy and persists each supported selection', () => {
+  const s = memory(), p = makePrefs(s);
+  expect(p.hdzFormat).toBe(0);
+  for (let i = 0; i <= 4; ++i) {
+    p.hdzFormat = i;
+    expect(makePrefs(s).hdzFormat).toBe(i);
+  }
+  for (const v of [5, -1, 1.5, '4', null]) {
+    p.hdzFormat = v;
+    expect(p.hdzFormat).toBe(0);
+  }
+});
+
 test('defaults', () => {
   const p = makePrefs(memory());
   expect([p.comb, p.diversity, p.readout, p.readoutPos, p.last, p.recent]).toEqual([false, 'combine', true, 'left', null, []]);

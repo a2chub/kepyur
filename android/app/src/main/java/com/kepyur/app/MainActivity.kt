@@ -104,6 +104,7 @@ open class MainActivity : Activity() {
         Native.init(getExternalFilesDir(null)!!.absolutePath + "/kepyur.log")
         Native.setComb(prefs.comb)  // the native Radio lives for the whole process
         Native.setStrips(prefs.strips)
+        Native.setHdzFormat(prefs.hdzFormat)
         Native.setDiversity(diversityMode())
         Native.log("start, mode=$mode, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
         buildUi()
@@ -641,6 +642,7 @@ open class MainActivity : Activity() {
     internal open fun settingChanged(key: String) {
         when (key) {
             "comb" -> { Native.setComb(prefs.comb); Native.log("settings: comb ${prefs.comb}") }
+            "hdzFormat" -> Native.setHdzFormat(prefs.hdzFormat)
             "diversity" -> { Native.setDiversity(diversityMode()); Native.log("settings: diversity ${prefs.diversity}") }
             "strips" -> { Native.setStrips(prefs.strips); Native.log("settings: strips ${prefs.strips}") }  // (from the next field or frame)
         }

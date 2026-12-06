@@ -145,6 +145,14 @@ class SettingsScreen(ctx: Context, private val prefs: Prefs, version: String, pr
             .apply { addView(seg, LayoutParams(d(200f), -2).apply { marginStart = d(16f) }) })
         addView(label(context, "If the readout shows dropped frames, turn these off first.", 13f, 400, K.TEXT3).apply { maxLines = 2 },
             LayoutParams(-2, -2).apply { topMargin = d(12f) })
+        val formats = listOf("Legacy", "Nano 720", "540p90", "540p60", "Auto")
+        addView(row("HDZero format", null,
+            "Legacy uses 62 cells per unit. Nano 720 uses 56. 540p60 is Narrow. Auto checks the current channel and needs VTX status to identify Wide formats.",
+            null), LayoutParams(-1, -2))
+        rowLine(Segmented(context, formats, prefs.hdzFormat, 42f) {
+            prefs.hdzFormat = it
+            onChanged("hdzFormat")
+        })
     }
 
     private fun linkStatus() = page("Link status", "Channel · frequency, signal A and B, FPS and latency.").apply {

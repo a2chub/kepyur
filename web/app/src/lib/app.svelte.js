@@ -36,7 +36,7 @@ export function createApp({ radio, usb, prefs, now = () => performance.now() }) 
     channels: [],
     testLine: null, statsOn: false, logTick: 0,
     needsPick: false, // replugged, but the browser no longer lists it: Connect (a click) picks it again
-    settings: { comb: prefs.comb, diversity: prefs.diversity, readout: prefs.readout, readoutPos: prefs.readoutPos },
+    settings: { hdzFormat: prefs.hdzFormat, comb: prefs.comb, diversity: prefs.diversity, readout: prefs.readout, readoutPos: prefs.readoutPos },
     recent: prefs.recent, last: prefs.last,
     letterbox: 0, placement: null, // set by the video stage
     painted: null, // {n, ms}: frames the worker drew in the last second, and their mean age when drawn (?debug)
@@ -144,6 +144,7 @@ export function createApp({ radio, usb, prefs, now = () => performance.now() }) 
         await cmd('close');
         return setState(AppState.USB2);
       }
+      await cmd(`hdzformat ${prefs.hdzFormat}`);
       await cmd(`diversity ${prefs.diversity === 'best' ? DIV_BEST : DIV_COMBINE}`);
       await cmd(`comb ${prefs.comb ? 1 : 0}`);
       if (stale()) return;
@@ -259,6 +260,8 @@ export function createApp({ radio, usb, prefs, now = () => performance.now() }) 
   async function setPref(key, v) {
     prefs[key] = v;
     app.settings[key] = prefs[key];
+    // Radio rebuilds an active HDZero watch itself, leaving analog alone.
+    if (key === 'hdzFormat') return cmd(`hdzformat ${v}`);
     if (key === 'comb') await cmd(`comb ${v ? 1 : 0}`);
     else if (key === 'diversity') await cmd(`diversity ${v === 'best' ? DIV_BEST : DIV_COMBINE}`);
     else return;

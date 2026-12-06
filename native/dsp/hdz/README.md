@@ -31,8 +31,39 @@ samples ─▶ front end (dsp/frontend) ─▶ picture stream, 1 byte per cell �
 | `540p60` | 720 × 540 | 22, 22, 9, 9 |
 
 Supply the cells of a single frame without headers or inter-frame padding. Missing cells decode as zeros.
-Only the first four lines of the last block row are visible at 540p. The IQ front end, live receiver and
-fixed-size `--from-bits` dumps still use the original 62-cell 720p layout.
+Only the first four lines of the last block row are visible at 540p.
+Fixed-size `--from-bits` dumps still use the original 62-cell 720p layout.
+
+## HDZero format selection
+
+Settings → Video → HDZero format applies to the Android phone, Quest and web apps.
+The Legacy default preserves 62-cell 720p60. Nano 720 selects the 56-cell 960 × 720p60 layout.
+Both use the original 426-symbol timing and 40 → 27 MS/s resampling.
+540p90 uses 40 → 27 MS/s and 540p60 uses 20 → 17 MS/s. These modes wait for observed
+headers and read 284 or 268 symbols. Extra payload at a frame boundary is not recovered,
+so the bottom of the picture can still be incomplete.
+
+Auto starts in Legacy on the tuned channel. While the data link is absent, two matching
+cyclic-prefix measurements can change the bandwidth. A change back to Wide initially
+restores Legacy. Two matching, checksum-valid VTX status packets select the layout.
+The [firmware table](https://github.com/hd-zero/hdzero-vtx/blob/ddb7c356b3740f38c84c1974c1d17b07ec495381/src/msp_displayport.c#L469-L495)
+maps `0xee` to 540p90, `0x33` to 540p60, `0x55` to Nano 720 and `0x99` to
+standard 720p60. The firmware also uses `0x99` as its fallback. Other codes, including
+540p90 crop, leave the layout unchanged. Select a format manually if status is missing
+or ambiguous. Format changes interrupt decoding. A sample-rate change ends an IQ recording.
+
+Examples for an R2 watch and a zero-offset Narrow recording are below.
+
+```
+kp_live --watch 5695 --kind hdz --format auto --antennas best
+hdz_replay rec.cs16 --format 540p60 --msps 20 --offset 0 --frames > frames.rgbx
+```
+
+IQ replay uses an explicit format and defaults to `legacy` at 40 MS/s. A 540p60
+recording can be replayed at either 40 or 20 MS/s. For Nano formats, `--bits` pads
+each picture to the full block grid. Split the dump at 302400, 201960 or 189720 bytes
+per frame for `720p60`, `540p90` or `540p60` respectively before using `--picture`.
+The `hdz_format` and `hdz_picture` tests run without external recordings.
 
 ## Build and test
 

@@ -7,12 +7,13 @@
 //
 // Commands (one line of text each, as com.kepyur.app.Native), every one answered by a "reply" event:
 //   usb3                       switch an 8812BU at USB 2 to USB 3 (it re-enumerates); text = wifi-sdr's result name
-//   open                       bring the adapter up (~3 s); watches at 40 MS/s (analog falls back to 20 on faults)
+//   open                       bring the adapter up (~3 s); HDZero watches at 40 MS/s Wide or 20 MS/s Narrow
 //   close | idle
 //   scan SYSTEMS HZ KIND       scan (1 analog, 2 HDZero, 3 both), then watch the pilot at HZ/KIND if listed, ...
 //   stop                       end a scan now
 //   watch HZ KIND              tune and decode as KIND (0 analog, 1 HDZero)
 //   channels                   text = the standard channels, [{"name":"R1","mhz":5658}, ...]
+//   hdzformat 0..4             legacy / Nano 720 / 540p90 / 540p60 / auto
 //   diversity 0|1|2            one / combine / best, from the next watch
 //   comb 0|1                   NTSC chroma comb, from the next watch
 //   watchrate 1|2              analog watch at 40 / 20 MS/s (?debug)
@@ -168,6 +169,12 @@ void run(const std::string &line) {
       reply(op, true, "watching");
     } else if (op == "channels") {
       reply(op, true, channels_json());
+    } else if (op == "hdzformat") {
+      int f = 0;
+      if (!args(f)) return;
+      if (f < 0 || f > int(hdz::Format::Auto)) return reply(op, false, "Unknown HDZero format");
+      g_radio->set_hdz_format(hdz::Format(f));
+      reply(op, true, hdz::format_name(hdz::Format(f)));
     } else if (op == "diversity") {
       int d = 0;
       if (!args(d)) return;

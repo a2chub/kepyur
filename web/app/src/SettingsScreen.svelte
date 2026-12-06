@@ -38,6 +38,15 @@
           onselect={(i) => app.setPref('diversity', modes[i])} /></div>
       </div>
       <p class="sub foot">If the readout shows dropped frames, turn these off first.</p>
+      <div class="row">
+        <div class="col"><div class="head"><b>HDZero format</b></div>
+          <p>Legacy uses 62 cells per unit. Nano 720 uses 56. 540p60 is Narrow. Auto checks the current channel and needs VTX status to identify Wide formats.</p>
+          <div class="formats">
+            <Segmented options={['Legacy', 'Nano 720', '540p90', '540p60', 'Auto']} selected={app.settings.hdzFormat} label="HDZero format"
+              onselect={(i) => app.setPref('hdzFormat', i)} />
+          </div>
+        </div>
+      </div>
     {:else if page === 1}
       <h2>Link status</h2><p class="sub">Channel · frequency, signal A and B, FPS and latency.</p>
       <div class="row">
@@ -100,6 +109,8 @@
   .col p { margin: 5px 0 0; font: 400 13px/1.2 var(--sans); color: var(--text2); }
   .tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--caution);
     color: var(--caution); font: 600 11px var(--mono); }
+  .formats { margin-top: 8px; overflow-x: auto; }
+  .formats :global(.seg) { min-width: 360px; }
   .w200 { width: 200px; flex: none; }
   .w300 { width: 300px; flex: none; }
   .mono { font: 600 15px var(--mono); color: var(--text2); }

@@ -68,7 +68,10 @@ Settings and the readout.
   Edge can install it as an app (the install icon in the address bar).
 - **Keys:** `C` the channel list, `S` stats, `F` full screen, `Esc` closes. Move the mouse over the picture for
   Tune, Stats and Settings.
-- **HDZero needs a fast enough computer** and a steady USB 3 link at 40 MS/s. If yours can't keep up, the
+- **HDZero needs a fast enough computer** and a steady USB 3 link. Under Settings → Video → HDZero format,
+  Legacy keeps the original 720p60 decoder at 40 MS/s. Nano 720 and 540p90 use the same rate. Narrow 540p60 uses
+  20 MS/s. Auto tries to identify the format on the selected channel.
+  [Format details and limitations](native/dsp/hdz/README.md#hdzero-format-selection). If yours can't keep up, the
   picture stutters and the readout and edges say so (dropped frames, "USB link unstable"). Analog is watched at
   20 MS/s, which leaves the link twice the time.
 

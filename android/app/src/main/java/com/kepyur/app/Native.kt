@@ -44,6 +44,7 @@ object Native {
      *  DIV_BEST: the better one at a time (about one antenna's CPU; the status says which: "ant_active").
      *  DIV_ONE: antenna A (debug). */
     @JvmStatic external fun setDiversity(mode: Int)
+    @JvmStatic external fun setHdzFormat(format: Int)
     /** Debug, HDZero: the front-end thread kept on the fastest core: 1 always, 0 never, -1 when one core is the fastest (the default). */
     @JvmStatic external fun setPin(mode: Int)
     /** Debug: save the next [seconds] of watched IQ as [prefix].cs16 + .json (two antennas: + [prefix]-b.cs16). */

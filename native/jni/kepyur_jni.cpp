@@ -289,6 +289,10 @@ JNIEXPORT void JNICALL Java_com_kepyur_app_Native_setComb(JNIEnv *, jclass, jboo
   if (g_radio) g_radio->set_comb(on);
 }
 
+JNIEXPORT void JNICALL Java_com_kepyur_app_Native_setHdzFormat(JNIEnv *, jclass, jint format) {
+  if (g_radio && format >= 0 && format <= int(hdz::Format::Auto)) g_radio->set_hdz_format(hdz::Format(format));
+}
+
 JNIEXPORT void JNICALL Java_com_kepyur_app_Native_setDiversity(JNIEnv *, jclass, jint mode) {  // Native.DIV_*
   if (g_radio) g_radio->set_diversity(mode == 2 ? kp::Diversity::Best : mode == 1 ? kp::Diversity::Combine : kp::Diversity::One);
 }

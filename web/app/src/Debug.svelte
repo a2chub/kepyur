@@ -17,6 +17,7 @@
     return `build ${build}  ${navigator.userAgent.match(/(Chrome|Edg)\/[\d.]+/)?.[0] ?? ''}  isolated ${crossOriginIsolated}\n` +
       `state ${app.state}  open ${s.open}  usb3 ${s.usb3}  chip ${s.chip}  rx ${s.rx_state ?? ''} ${s.rx_error ?? ''}\n` +
       `mode ${s.mode}  fs ${((s.fs ?? 0) / 1e6).toFixed(0)} MS/s  watch ${s.watch_msps} MS/s${s.fallback ? ' (fallback)' : ''}\n` +
+      (s.hdz_format ? `HDZero ${s.hdz_format}  VTX ${s.link?.format_code == null ? '-' : '0x' + s.link.format_code.toString(16)}  link packets ${s.link?.packets ?? 0}\n` : '') +
       `received ${msps.toFixed(2)} MS/s  banks ${s.banks}  dropped ${s.dropped}  decode_dropped ${s.decode_dropped}  restarts ${s.restarts}\n` +
       `last fault ${s.last_fault || '-'}\n` +
       `dsp ${(+s.dsp_load || 0).toFixed(2)}  decode ${(+s.decode_load || 0).toFixed(2)}  snr ${s.snr_db?.toFixed?.(1) ?? '-'} dB\n` +

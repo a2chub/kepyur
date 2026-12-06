@@ -15,6 +15,11 @@ class Prefs(ctx: Context) {
     var comb: Boolean
         get() = p.getBoolean("comb", false)
         set(v) = p.edit().putBoolean("comb", v).apply()
+    /** hdz::Format in native order. */
+    var hdzFormat: Int
+        get() = p.getInt("hdz_format", 0).let { if (it in 0..4) it else 0 }
+        set(v) = p.edit().putInt("hdz_format", v).apply()
+
     /** Low latency: the picture in strips as it is decoded, where the phone draws straight to the screen */
     var strips: Boolean
         get() = p.getBoolean("strips", true)

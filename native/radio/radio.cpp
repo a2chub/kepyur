@@ -421,9 +421,9 @@ void Radio::dsp_loop() {
           _faults.clear();
           _dropped_at_watch = drops();
         }
-        int rate = 1;  // HDZero: always 40 MS/s (it occupies 23.4 MHz)
+        int rate;
 #if KP_HDZ
-        if (kind == Kind::Hdz) begin_watch_hdz();
+        if (kind == Kind::Hdz) rate = begin_watch_hdz();
         else
 #endif
           rate = begin_watch_analog();
@@ -549,6 +549,11 @@ void Radio::scan_found(const std::vector<Pilot> &found) {
 }
 
 size_t Radio::record_begin(const Bank &b, size_t ns, bool two) {
+  // A format change can retune the sample rate. Each recording has one rate.
+  if (_rec && b.fs != _rec_fs) {
+    _rec_left = 0;
+    record_wrote(0);
+  }
   if (!_rec) {
     double secs;
     std::string prefix;
@@ -643,7 +648,7 @@ std::string Radio::status_json() {
   std::lock_guard<std::mutex> l(_m);
   static const char *modes[] = {"idle", "scan", "watch", "test"};
   [[maybe_unused]] const bool hd = KP_HDZ && _watch_kind == Kind::Hdz;
-  // the fallback is analog's alone (an HDZero watch is always at 40 MS/s)
+  // the fallback is analog's alone
   const char *usb = _fallback && _watch_kind == Kind::Analog ? "fallback" : _faults.unstable(t) ? "unstable" : "ok";
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))

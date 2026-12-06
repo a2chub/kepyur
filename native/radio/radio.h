@@ -31,6 +31,7 @@
 #endif
 #if KP_HDZ
 #include "hdz.h"
+#include "detect.h"
 #include "resample.h"
 #include "select.h"
 #endif
@@ -46,7 +47,7 @@ enum class Diversity { One, Combine, Best };
 class Radio {
 public:
   using Clock = std::chrono::steady_clock;
-  // Frames of both systems: analog 720 x 484 / 576 with its standard, HDZero 960 x 720 with std = nullptr.
+  // Frames of both systems: analog 720 x 484 / 576 with its standard, HDZero 960 x 720 or 720 x 540 with std = nullptr.
   explicit Radio(FrameSink frames);
   ~Radio();
   Radio(const Radio &) = delete;
@@ -72,8 +73,11 @@ public:
   // End a scan now: watch what it has found so far (as when it finishes), else idle. No-op outside a scan.
   void stop_scan();
   // Debug, analog: the rate watch uses (2 = 20 MS/s, the default; 1 = 40 MS/s); takes effect on the next
-  // watch(). Also clears a 20 MS/s fallback. HDZero is always watched at 40 MS/s.
+  // watch(). Also clears a 20 MS/s fallback. HDZero sets its rate from the format.
   void set_watch_rate(int rate_sel);
+#if KP_HDZ
+  void set_hdz_format(hdz::Format format);
+#endif
   // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog the chip's AGC,
   // HDZero following the signal level from kGainStart (rules.h GainControl; the chip's AGC steps upset its
   // equaliser). 0 .. 49: fixed, dB, both systems. < 0: the chip's AGC for both (debug).
@@ -326,7 +330,7 @@ private:
 #if KP_HDZ
   // ---- HDZero (watch_hdz.cpp) ----
   // A watch decodes on five threads (six with two antennas combined: the second antenna's resampler is a stage
-  // of its own after the DSP thread; with Diversity::Best that thread idles): the DSP thread resamples (40 -> 27 MS/s), the front-end thread (pinned to the fastest
+  // of its own after the DSP thread; with Diversity::Best that thread idles): the DSP thread resamples (40 -> 27 or 20 -> 17 MS/s), the front-end thread (pinned to the fastest
   // core where one is) finds and corrects each symbol, the equalizer thread turns the symbols into each frame's
   // picture stream, the decode thread and its helper share the rows of the block decoder (picture stream -> RGBX
   // frame, to the FrameSink). No single core keeps up with the whole decoder, and a Quest 3S core held at
@@ -335,7 +339,14 @@ private:
   void start_hdz();              // open(): the threads
   void stop_hdz();               // close(), after the DSP thread is gone
   void reset_hdz();              // DSP thread, on a mode change
-  void begin_watch_hdz();        // DSP thread: a new HDZero watch, before its tune
+  hdz::Format _format_req = hdz::Format::Legacy, _format = hdz::Format::Legacy;  // writes under _m
+  bool _auto_format = false;  // DSP thread
+  hdz::BandProbe _probe;
+  std::vector<int16_t> _probe_a, _probe_b;
+  uint64_t _probe_seq = 0;
+  int64_t _next_probe = 0, _link_seen = 0;
+  bool detect_hdz(const Bank &b, double hz);
+  int begin_watch_hdz();        // DSP thread: a new HDZero watch, before its tune
   void watch_hdz(Bank &b);
   void tick_hdz(double dt);      // DSP thread, once a second
   void log_status_hdz();         // under _m
@@ -356,11 +367,12 @@ private:
   using Stamps = std::array<Clock::time_point, 5>;
   double _level_rms = 0;              // status: the level of the last stretch
   double _level_a = 0, _level_b = 0;  // each antenna's (two antennas; _level_rms is the larger)
-  // front-end thread: 27 MS/s blocks from the DSP thread's resampler, one per bank
+  // front-end thread: 27 or 17 MS/s blocks from the DSP thread's resampler, one per bank
   struct FBlock {
     std::vector<std::complex<float>> y, y_b;  // y_b: antenna B, the same length (empty with one antenna)
     std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only)
     uint64_t watch;  // which watch it belongs to (a new one builds a new front end)
+    hdz::Format format;
     double shift;    // where the carrier was before the resampler moved it to 0 Hz (the front end's offset)
     Stamps ts;
   };
@@ -380,6 +392,7 @@ private:
   struct EBatch {
     std::shared_ptr<hdz::FrontEnd> fe;
     std::vector<hdz::EqIn> syms;
+    uint64_t watch;
     bool gap;  // batches before this one were dropped: the frame in progress is lost
     Stamps ts;
   };
@@ -391,12 +404,16 @@ private:
   std::vector<std::vector<hdz::EqIn>> _epool;
   std::atomic<uint64_t> _edropped{0};
   double _eload = 0;  // under _m
+  uint64_t _eq_watch = 0;
+  const hdz::PictureLayout *_eq_layout = nullptr;
   Stamps _eq_ts{};    // equalizer thread: the batch in hand's
 
   // decode thread (and the helper it starts): picture streams from the equalizer, one per frame, or per strip of it
   struct HFrame {
     std::vector<uint8_t> cells;
     Stamps ts;
+    uint64_t watch;
+    const hdz::PictureLayout *layout;
     int row0, row1;  // the picture rows to decode of it
   };
   static constexpr size_t kDecodeQueue = 4;  // frames (in strips: as many rows)
@@ -419,7 +436,7 @@ private:
   std::atomic<bool> _fe_locked{false};  // front-end thread writes after every block: its lock, and the antenna
   std::atomic<float> _fe_reading{0};    // in use's signal over noise, dB
   hdz::FrontEnd::FrameFn _on_cells;  // used by the equalizer thread
-  uint64_t _watch_id = 0;
+  std::atomic<uint64_t> _watch_id{0};
   double _rs_shift = 0;
   std::vector<int16_t> _hiq;    // the bank as int16 I, Q (LA value x 16, as .cs16 recordings)
   std::vector<int16_t> _hiq_b;  // antenna B's
@@ -440,6 +457,7 @@ private:
   int _lv_banks = 0;
   // scan
   std::vector<int16_t> _hcap;
+  bool _scan_best = false;
   double _cap_shift = 0;
   // status
   double _cpu_b = 0, _fcpu = 0, _ecpu = 0, _hdcpu = 0;  // under _m
