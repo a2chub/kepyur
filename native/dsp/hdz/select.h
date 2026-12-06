@@ -14,6 +14,7 @@ namespace hdz {
 
 class AntennaSelect {
  public:
+  AntennaSelect(int input_msps = 40) : prep_(input_msps) {}
   static constexpr int BLOCK = 4096, STAT = BLOCK / 8;  // pairs per decision (0.1 ms); pairs of each block measured
   // weak: the reading under which the antenna may be left; how much more power the other must have, dB; the
   // power's smoothing per block (0.8 ms)

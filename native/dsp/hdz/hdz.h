@@ -1,4 +1,4 @@
-// kepyur-hd native decoder: 40 MS/s IQ of an HDZero VTX -> 960 x 720 frames.
+// kepyur-hd native decoder: HDZero IQ -> RGBX frames.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -23,12 +23,14 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
   double offset_hz = -1.98e6;  // where the carrier sits in the input
   int avg_cycles = 8;          // scattered-pilot cycles the channel estimate averages
   int antennas = 1;            // 2: push takes the second antenna's samples too (FrontEnd)
+  Format format = Format::Legacy;
+  int input_msps = 40;
 };
 
 class Decoder {
  public:
   using Options = DecoderOptions;
-  using FrameFn = std::function<void(const uint8_t *rgbx)>;  // W * H * 4 bytes, valid during the call
+  using FrameFn = std::function<void(const uint8_t *rgbx)>;  // layout width * height * 4 bytes, valid during the call
   explicit Decoder(Options o = {});
   Decoder(const Decoder &) = delete;  // the front end's callback points at this object: hold it by pointer
   Decoder &operator=(const Decoder &) = delete;

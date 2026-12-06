@@ -23,13 +23,25 @@ void decode_frame(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *
 // other: threads may decode different rows of one frame at the same time.
 void decode_rows(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof = nullptr);
 
-// Explicit single-picture layouts observed on a Nano 90 + Race V3. Supply up to max_cells bytes in
+// The first four values also index the platform settings. Auto is a request, never an active layout.
+enum class Format { Legacy, Nano720, Wide90, Narrow60, Auto };
+
+// Supply up to max_cells bytes in
 // sending order and width * height * 4 output bytes. Missing cells are zero-filled, excess cells ignored.
 struct PictureLayout {
   int width, height;
   size_t max_cells;
-  void (*decode)(const uint8_t *cells, size_t n_cells, uint8_t *rgbx);
+  int row_cells, symbols, fps, msps;
+  void (*decode_rows)(const uint8_t *, size_t, uint8_t *, int, int, Profile *);
+  int rows() const { return (height + 7) / 8; }
+  int input_msps() const { return msps == 17 ? 20 : 40; }
+  void decode(const uint8_t *cells, size_t n, uint8_t *out, Profile *prof = nullptr) const {
+    decode_rows(cells, n, out, 0, rows(), prof);
+  }
 };
+const PictureLayout &picture(Format format);
+const char *format_name(Format format);
+bool parse_format(const char *name, Format &format);
 extern const PictureLayout NANO_720P60, NANO_540P90, NANO_540P60;
 
 }  // namespace hdz

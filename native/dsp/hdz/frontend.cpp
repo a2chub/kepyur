@@ -15,7 +15,6 @@ namespace hdz {
 namespace {
 
 using cf = std::complex<float>;
-constexpr double FS = 27e6, SP = FS / N;  // sample rate, carrier spacing
 constexpr int ACQ_SYMS = 200;             // symbols cp_start averages (ofdm.symbols)
 constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band up with the mask
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
@@ -190,14 +189,17 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *a
 
 }  // namespace
 
-FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas)
-    : offset_hz_(offset_hz),
+FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Format format, int input_msps)
+    : layout_(picture(format)),
+      fs_(layout_.msps * 1e6),
+      spacing_(fs_ / N),
+      offset_hz_(offset_hz),
       avg_(4 * std::max(1, avg_cycles)),
       ants_(antennas == 2 ? 2 : 1),
       look_(avg_ / 2 - 1),
-      rs_(offset_hz),
-      rs_b_(offset_hz),
-      rs_out_(4096 * 27 / 40 + 2),
+      rs_(offset_hz, layout_.msps, input_msps),
+      rs_b_(offset_hz, layout_.msps, input_msps),
+      rs_out_(rs_.capacity(4096)),
       rs_out_b_(ants_ == 2 ? rs_out_.size() : 0),
       // (the second antenna's buffers are empty with one antenna, and the first's are allocated in the order they
       // always were: the 4 kB buffers' places against each other show in the speed of the loops over them)
@@ -218,7 +220,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas)
       ci_(N),
       pow_bins_(N),
       seen_(look_ + 1, Seen{nullptr, 0}),
-      cells_(STREAM) {
+      cells_(layout_.max_cells) {
   if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
 }
 
@@ -312,7 +314,7 @@ bool FrontEnd::acquire() {
     acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
   }
-  const double fine = -std::arg(best_w) / (2 * M_PI) * FS / N;
+  const double fine = -std::arg(best_w) / (2 * M_PI) * fs_ / N;
   // power per FFT bin over SEARCH_SYMS symbols, then the whole-carrier shift that lines the occupied band and the
   // empty centre carriers up with the mask
   std::vector<double> &p = pow_bins_;
@@ -339,7 +341,7 @@ bool FrontEnd::acquire() {
     return false;
   }
   locked_ = true;
-  cfo_ = fine + best_d * SP;
+  cfo_ = fine + best_d * spacing_;
   sym_t_ = double(a + best_i);
   drift_ = 0;
   nco_at_ = double(a), nco_phase_ = 0;
@@ -383,10 +385,10 @@ double FrontEnd::fft_symbol(double start) {
   const double w = start + CP - BACK;
   const uint64_t i = uint64_t(std::floor(w));
   const double frac = w - double(i);
-  nco_phase_ = wrap(nco_phase_ + 2 * M_PI * cfo_ * (double(i) - nco_at_) / FS);
+  nco_phase_ = wrap(nco_phase_ + 2 * M_PI * cfo_ * (double(i) - nco_at_) / fs_);
   nco_at_ = double(i);
   const uint64_t at0 = i & (RING - 1);
-  ramp(cr_.data(), ci_.data(), N, -nco_phase_, -2 * M_PI * cfo_ / FS);
+  ramp(cr_.data(), ci_.data(), N, -nco_phase_, -2 * M_PI * cfo_ / fs_);
   for (int a = 0; a < ants_; a++) {
     const std::vector<cf> &ring = ring_[a];
     const cf *x = &ring[at0];
@@ -512,7 +514,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
 
     // the transmitter's centre sits one carrier above ours (ofdm.K), so the pilots turn by 2 pi x (window advance)
     // / N per symbol even with the carrier exact: only what is left over is a carrier error
-    if (sym_in_ > 0 && good && was_good) cfo_ += KF * wrap(c - last_c_ - 2 * M_PI * (w - last_w_) / N) / (2 * M_PI) * FS / T;
+    if (sym_in_ > 0 && good && was_good) cfo_ += KF * wrap(c - last_c_ - 2 * M_PI * (w - last_w_) / N) / (2 * M_PI) * fs_ / T;
     if (good) last_c_ = c, last_w_ = w;
 
     // window timing loop: slope g = 2 pi delta / N, the window is delta samples late
@@ -734,7 +736,14 @@ int FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h
   // it was such a one too and this one is whole frames after that one: the frames have moved. Whole frames apart:
   // FRAME symbols each and a symbol more for about every 7th (now and then the 8th: the cycle of 7 is not exact, so
   // this does not go by cycle_).
-  const auto whole_frames = [](uint64_t gap) {
+  const bool predict = layout_.symbols == FRAME;
+  const auto whole_frames = [&](uint64_t gap) {
+    // The two 540-line modes have different cadences. Accept observed headers only.
+    if (!predict) {
+      const double period = fs_ / (T * layout_.fps);
+      const double n = std::round(gap / period);
+      return n >= 1 && std::abs(gap - n * period) < 2.5;
+    }
     const int64_t n = int64_t((gap * LONG_EVERY + CYCLE / 2) / CYCLE), longs = int64_t(gap) - n * FRAME;
     return n >= 1 && longs >= 0 && longs <= n / LONG_EVERY + 1;
   };
@@ -743,14 +752,14 @@ int FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h
     seen = have_odd_ && whole_frames(start - odd_start_);
     have_odd_ = true, odd_start_ = start;
   }
-  const bool due = !seen && known && fly_ < FLY_MAX && s == frame_start_ + FRAME + (cycle_ == 1 << (LONG_EVERY - 1)) + 15;
+  const bool due = predict && !seen && known && fly_ < FLY_MAX && s == frame_start_ + FRAME + (cycle_ == 1 << (LONG_EVERY - 1)) + 15;
   if (seen || due) {
     const uint64_t gap = have_start_ ? start - frame_start_ : 0;
     const int n = int((gap * LONG_EVERY + CYCLE / 2) / CYCLE), longs = int(gap) - n * FRAME;  // frames, long gaps passed
     unsigned next = 0;
     for (int c = 0; c < LONG_EVERY; c++)
       if ((cycle_ >> c & 1) && (c + n) / LONG_EVERY == longs) next |= 1u << (c + n) % LONG_EVERY;
-    cycle_ = have_start_ && gap < 64 * CYCLE && next ? next : ANY_CYCLE;
+    cycle_ = predict && have_start_ && gap < 64 * CYCLE && next ? next : ANY_CYCLE;
     have_odd_ = false;
     fly_ = due ? fly_ + 1 : 0;
     frame_sched_ = due, frame_syms_ = frame_bad_ = frame_noise_ = strip_syms_ = strip_noise_ = 0;
@@ -776,14 +785,14 @@ int FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h
       }
     }
     const uint16_t *at = LAY.cell[ph];
-    const size_t n = std::min<size_t>(LAY.n_cell[ph], STREAM - n_cells_);
+    const size_t n = std::min<size_t>(LAY.n_cell[ph], cells_.size() - n_cells_);
     for (size_t i = 0; i < n; i++) cells_[n_cells_ + i] = c[at[i]];
     n_cells_ += n;
   }
-  if (s != frame_start_ + FRAME - 1) {
+  if (s != frame_start_ + layout_.symbols - 1) {
     // strips: the rows whose cells are all here, once there are enough of them. Not of a frame started without a
     // header: whether that one is a picture is known at its end only (below)
-    const int rows = int(n_cells_ / (UNITS * UNIT));
+    const int rows = std::min(int(n_cells_ / layout_.row_cells), layout_.rows() - 1);
     if (!(strip_rows_ > 0 && !frame_sched_ && rows - row_out_ >= strip_rows_)) return 0;
     const bool noise = 2 * strip_noise_ > strip_syms_;  // a strip of noise: its rows are passed over
     strip_syms_ = strip_noise_ = 0;
@@ -798,12 +807,12 @@ int FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h
     return 0;
   }
   frames_++;
-  return ROWS;
+  return layout_.rows();
 }
 
 Status FrontEnd::status() const {
   const double evm = evm_acc_;
-  Status st{locked_, offset_hz_ + cfo_ + SP, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0, frames_, dropped_, {}, ants_};
+  Status st{locked_, offset_hz_ + cfo_ + spacing_, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0, frames_, dropped_, {}, ants_};
   for (int x = 0; x < ants_; x++) {
     const float sg = signal_[x], n = noise_[x];
     st.ant_snr_db[x] = locked_ && sg > 0 && n > 0 ? 10 * std::log10(sg / n) : 0.0f;

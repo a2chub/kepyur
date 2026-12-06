@@ -9,6 +9,7 @@
 #include <functional>
 #include <vector>
 
+#include "blocks.h"
 #include "datalink.h"
 #include "resample.h"
 
@@ -58,11 +59,13 @@ class FrontEnd {
   // channel estimate averages, centred on the symbol it equalizes. antennas: 1, or 2 for the adapter's two paths
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
   // them: same count, lined up with the first's).
-  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1);
+  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1,
+                    Format format = Format::Legacy, int input_msps = 40);
+  const PictureLayout &layout() const { return layout_; }
   // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
   // whole picture were received while locked.
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
-  // The same after the resampler: 27 MS/s samples with the carrier at 0 Hz, as Resampler::process writes them (so
+  // The same after the resampler: 27 or 17 MS/s samples with the carrier at 0 Hz, as Resampler::process writes them (so
   // the resampler can run on another thread). A front end fed only this way never uses its own resampler.
   void push_resampled(const std::complex<float> *y, size_t n, const FrameFn &on_frame, const std::complex<float> *y_b = nullptr);
   // push_resampled's two halves, for two threads: push_sync does everything up to the channel window and appends
@@ -105,6 +108,8 @@ class FrontEnd {
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
   static constexpr uint64_t NO_FRAME = 12800;  // symbols (0.5 s, 30 frames) locked without a picture: unlock
 
+  const PictureLayout &layout_;
+  const double fs_, spacing_;
   const double offset_hz_;
   const int avg_;                // symbols in the channel window (4 x avg_cycles)
   const int ants_;               // antennas: per-antenna state below is [antenna]

@@ -256,19 +256,46 @@ void decode_grid(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, 
 }
 
 template <int W, int H, int Y_CELLS, int C_CELLS>
-constexpr PictureLayout picture_layout() {
-  constexpr int rows = (H + 7) / 8;
-  return {W, H, size_t(rows) * (W / 16) * 2 * (Y_CELLS + C_CELLS),
-          [](const uint8_t *cells, size_t n, uint8_t *rgbx) {
-            decode_grid<W, H, Y_CELLS, C_CELLS>(cells, n, rgbx, 0, rows, nullptr);
-          }};
+constexpr PictureLayout picture_layout(int symbols, int fps, int msps) {
+  constexpr int row_cells = (W / 16) * 2 * (Y_CELLS + C_CELLS);
+  return {W, H, size_t((H + 7) / 8) * row_cells, row_cells, symbols, fps, msps,
+          decode_grid<W, H, Y_CELLS, C_CELLS>};
 }
 
 }  // namespace
 
-const PictureLayout NANO_720P60 = picture_layout<960, 720, 20, 8>();
-const PictureLayout NANO_540P90 = picture_layout<720, 540, 23, 10>();
-const PictureLayout NANO_540P60 = picture_layout<720, 540, 22, 9>();
+const PictureLayout NANO_720P60 = picture_layout<960, 720, 20, 8>(FRAME, 60, 27);
+const PictureLayout NANO_540P90 = picture_layout<720, 540, 23, 10>(284, 90, 27);
+const PictureLayout NANO_540P60 = picture_layout<720, 540, 22, 9>(268, 60, 17);
+
+const char *format_name(Format format) {
+  switch (format) {
+    case Format::Nano720: return "720p60";
+    case Format::Wide90: return "540p90";
+    case Format::Narrow60: return "540p60";
+    case Format::Auto: return "auto";
+    default: return "legacy";
+  }
+}
+
+bool parse_format(const char *name, Format &format) {
+  for (int i = 0; i <= int(Format::Auto); ++i)
+    if (!std::strcmp(name, format_name(Format(i)))) {
+      format = Format(i);
+      return true;
+    }
+  return false;
+}
+
+const PictureLayout &picture(Format format) {
+  static constexpr PictureLayout legacy{W, H, STREAM, UNITS * UNIT, FRAME, 60, 27, decode_rows};
+  switch (format) {
+    case Format::Nano720: return NANO_720P60;
+    case Format::Wide90: return NANO_540P90;
+    case Format::Narrow60: return NANO_540P60;
+    default: return legacy;
+  }
+}
 
 void decode_rows(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof) {
   decode_grid<W, H, 22, 9>(cells, std::min(n_cells, STREAM), rgbx, row0, row1, prof);

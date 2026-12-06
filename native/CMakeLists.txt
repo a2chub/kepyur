@@ -111,6 +111,12 @@ if(NOT ANDROID)
   target_link_libraries(hdz_queue PRIVATE hdz_dsp)
   target_compile_options(hdz_queue PRIVATE -O2 -Wall -Wextra)
 
+  add_executable(hdz_format_test tests/hdz_format_test.cpp)
+  target_link_libraries(hdz_format_test PRIVATE hdz_dsp)
+  target_compile_options(hdz_format_test PRIVATE -O2 -Wall -Wextra -UNDEBUG)
+  add_test(NAME hdz_format COMMAND hdz_format_test)
+  set_tests_properties(hdz_format PROPERTIES LABELS kp)
+
   add_test(NAME hdz_picture COMMAND ${PY} ${T}/check_picture.py $<TARGET_FILE:hdz_replay>)
   set_tests_properties(hdz_picture PROPERTIES LABELS kp)
 

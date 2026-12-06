@@ -53,10 +53,11 @@ void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b)
 // the equalizer takes that out with the channel (signal and noise droop alike), and it buys 24 taps for 40.
 // (32 taps at 13.15 MHz, beta 5.1 gave 55 dB and -0.5 dB: a third more work in the two fullest threads of a Quest
 // with two antennas, for 9 dB on what is noise unless another transmitter sits 15 to 20 MHz away.)
-Resampler::Resampler(double offset_hz)
-    : h_(size_t(UP) * TAPS), re_(TAPS - 1 + BLOCK), im_(TAPS - 1 + BLOCK), osc_r_(BLOCK), osc_i_(BLOCK), cycles_per_sample_(-offset_hz / 40e6) {
-  const int len = UP * TAPS;
-  const double fs = 40e6 * UP, fc = 12.9e6 / fs, beta = 4.0, mid = (len - 1) / 2.0;
+Resampler::Resampler(double offset_hz, int output_msps, int input_msps)
+    : up_(output_msps == 17 ? 17 : 27), down_(input_msps == 20 ? 20 : 40),
+      h_(size_t(up_) * TAPS), re_(TAPS - 1 + BLOCK), im_(TAPS - 1 + BLOCK), osc_r_(BLOCK), osc_i_(BLOCK), cycles_per_sample_(-offset_hz / (1e6 * down_)) {
+  const int len = up_ * TAPS;
+  const double fs = (1e6 * down_) * up_, fc = (up_ == 17 ? 8.12e6 : 12.9e6) / fs, beta = 4.0, mid = (len - 1) / 2.0;
   std::vector<double> p(len);
   double sum = 0;
   for (int j = 0; j < len; j++) {
@@ -64,13 +65,19 @@ Resampler::Resampler(double offset_hz)
     p[j] = (t == 0 ? 2 * fc : std::sin(2 * M_PI * fc * t) / (M_PI * t)) * bessel_i0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / bessel_i0(beta);
     sum += p[j];
   }
-  // branch ph, tap k = prototype[ph + UP * k]; stored so tap k multiplies the input k samples before the newest,
-  // reversed to line up with the delay line's oldest-first order; gain UP / 32768 (zero stuffing, int16 scale)
-  for (int ph = 0; ph < UP; ph++)
-    for (int k = 0; k < TAPS; k++) h_[size_t(ph) * TAPS + (TAPS - 1 - k)] = float(p[ph + UP * k] * UP / sum / 32768);
+  // branch ph, tap k = prototype[ph + up_ * k]; stored so tap k multiplies the input k samples before the newest,
+  // reversed to line up with the delay line's oldest-first order; gain up_ / 32768 (zero stuffing, int16 scale)
+  for (int ph = 0; ph < up_; ph++)
+    for (int k = 0; k < TAPS; k++) h_[size_t(ph) * TAPS + (TAPS - 1 - k)] = float(p[ph + up_ * k] * up_ / sum / 32768);
 }
 
 size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *out) {
+  // Constant divisors in the per-output loop.
+  return up_ == 17 ? process_at<17>(iq, pairs, out) : process_at<27>(iq, pairs, out);
+}
+
+template <int Rate>
+size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float> *out) {
   size_t n_out = 0;
   while (pairs) {
     // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers
@@ -92,8 +99,8 @@ size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *
     }
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
     // every output whose newest input has arrived: TAPS inputs ending there, through its polyphase branch
-    for (; t_ / UP < fill_; t_ += DOWN) {
-      const int b = int(t_ / UP), ph = int(t_ % UP);
+    for (; t_ / Rate < fill_; t_ += down_) {
+      const int b = int(t_ / Rate), ph = int(t_ % Rate);
       const float *h = &h_[size_t(ph) * TAPS], *xr = &re_[b - (TAPS - 1)], *xi = &im_[b - (TAPS - 1)];
       // four taps at a time (vec.h: as a plain loop of 32, Clang leaves it scalar), into two sums each so the
       // additions do not wait on one another
@@ -108,7 +115,7 @@ size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *
     if (fill_ == TAPS - 1 + BLOCK) {  // keep the last TAPS - 1 as history
       std::copy(re_.end() - (TAPS - 1), re_.end(), re_.begin());
       std::copy(im_.end() - (TAPS - 1), im_.end(), im_.begin());
-      t_ -= int64_t(UP) * (fill_ - (TAPS - 1));
+      t_ -= int64_t(Rate) * (fill_ - (TAPS - 1));
       fill_ = TAPS - 1;
     }
   }
@@ -116,18 +123,18 @@ size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *
 }
 
 void AntennaPrep::process(int16_t *b, size_t pairs) {
-  // a delay line of SKEW pairs: what was held comes out first, the chunk's last pairs are held
+  // a delay line of skew_ pairs: what was held comes out first, the chunk's last pairs are held
   int16_t tail[2 * SKEW];
-  if (pairs >= SKEW) {
-    std::copy(b + 2 * (pairs - SKEW), b + 2 * pairs, tail);
-    std::copy_backward(b, b + 2 * (pairs - SKEW), b + 2 * pairs);
-    std::copy(held_, held_ + 2 * SKEW, b);
-    std::copy(tail, tail + 2 * SKEW, held_);
+  if (pairs >= skew_) {
+    std::copy(b + 2 * (pairs - skew_), b + 2 * pairs, tail);
+    std::copy_backward(b, b + 2 * (pairs - skew_), b + 2 * pairs);
+    std::copy(held_, held_ + 2 * skew_, b);
+    std::copy(tail, tail + 2 * skew_, held_);
   } else {
     std::copy(b, b + 2 * pairs, tail);
     std::copy(held_, held_ + 2 * pairs, b);
-    std::copy(held_ + 2 * pairs, held_ + 2 * SKEW, held_);
-    std::copy(tail, tail + 2 * pairs, held_ + 2 * (SKEW - pairs));
+    std::copy(held_ + 2 * pairs, held_ + 2 * skew_, held_);
+    std::copy(tail, tail + 2 * pairs, held_ + 2 * (skew_ - pairs));
   }
 }
 

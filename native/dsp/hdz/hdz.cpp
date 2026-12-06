@@ -5,10 +5,10 @@
 namespace hdz {
 
 Decoder::Decoder(Options o)
-    : fe_(o.offset_hz, o.avg_cycles, o.antennas),
-      rgbx_(size_t(W) * H * 4),
+    : fe_(o.offset_hz, o.avg_cycles, o.antennas, o.format, o.input_msps),
+      rgbx_(size_t(fe_.layout().width) * fe_.layout().height * 4),
       on_cells_([this](const uint8_t *cells, size_t n, int, int) {
-        decode_frame(cells, n, rgbx_.data(), &prof_);
+        fe_.layout().decode(cells, n, rgbx_.data(), &prof_);
         (*on_frame_)(rgbx_.data());
       }) {}
 
