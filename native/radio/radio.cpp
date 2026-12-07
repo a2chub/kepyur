@@ -31,8 +31,14 @@ double thread_cpu_s() {
 }
 
 void boost_thread(const char *what, int nice) {
+#ifdef __APPLE__
+  // macOS has no gettid and no per-thread nice (setpriority there is the whole process's): left as it is
+  const int tid = 0;
+  const int rc = -1;
+#else
   const int tid = static_cast<int>(gettid());
   const int rc = setpriority(PRIO_PROCESS, tid, nice);
+#endif
   KP_LOGI("radio: %s thread %d nice %d: %s", what, tid, nice, rc == 0 ? "ok" : "refused");
 }
 
