@@ -726,7 +726,10 @@ void Radio::decode_hdz_loop() {
       }
       if (watch != _watch_id || _live != static_cast<int>(Kind::Hdz)) continue;
       rendered_watch = watch;
-      _frames(Frame{rgbx.data(), layout->width, layout->height, nullptr, 8 * row0, std::min(8 * row1, layout->height)});
+      Frame out{rgbx.data(), layout->width, layout->height, nullptr, 8 * row0, std::min(8 * row1, layout->height)};
+      // when the bank that completed these rows arrived (the adapter gives no time of its own)
+      out.times.t_first = out.times.t_last = std::chrono::duration<double>(ts[0].time_since_epoch()).count();
+      _frames(out);
       if (row1 == layout->rows()) {  // a frame is done: with its last strip
         _decoded++;
         _last_frame_ms = now_ms();

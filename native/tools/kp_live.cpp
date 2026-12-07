@@ -17,6 +17,15 @@
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //                                           (HDZero: 960x720 or 720x540)
 //   ... --format legacy|720p60|540p90|540p60|auto   HDZero format (legacy by default)
+//   ... --frame-headers                     with --frames: 40 bytes before each picture, little-endian:
+//                                             "KPFR", u16 version (1), u16 header bytes (40), u64 picture number
+//                                             (from 0, one per picture written), u64 taken_ns, u64 written_ns,
+//                                             u16 width, u16 height, u32 picture bytes (width x height x 4: R, G,
+//                                             B, 0xff). taken_ns: when the samples that completed the picture
+//                                             reached this computer (0: not known), written_ns: when this
+//                                             header was written. Both on the clock a reader in another process
+//                                             can read too: CLOCK_UPTIME_RAW on macOS (Python's time.monotonic
+//                                             there), CLOCK_MONOTONIC elsewhere
 // Status JSON goes to stderr once a second.
 #include <atomic>
 #include <chrono>
@@ -24,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,7 +56,7 @@ int main(int argc, char **argv) {
   hdz::Format format = hdz::Format::Legacy;
 #endif
   Diversity diversity = Diversity::One;
-  bool frames = false, strips = false;
+  bool frames = false, strips = false, frame_headers = false;
   int strip_rows = 0;
   for (int i = 1; i < argc; i++) {
     const std::string k = argv[i];
@@ -70,6 +80,7 @@ int main(int argc, char **argv) {
     else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
     else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
     else if (k == "--frames") frames = true;
+    else if (k == "--frame-headers") frame_headers = true;
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -82,13 +93,14 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --test RATE_SEL "
-                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [-v]\n");
       return 2;
     }
   }
   std::signal(SIGINT, [](int) { g_stop = true; });
   std::signal(SIGTERM, [](int) { g_stop = true; });
   std::signal(SIGPIPE, [](int) { g_stop = true; });
+  uint64_t picture_no = 0;
   std::vector<uint8_t> pic;  // as a screen that draws only the lines a frame says are new (Frame::y0, y1)
   Radio radio([&](const Frame &f) {
     if (!frames || g_stop) return;
@@ -96,6 +108,24 @@ int main(int argc, char **argv) {
     pic.resize(rowb * f.height);
     std::memcpy(pic.data() + f.y0 * rowb, f.data + f.y0 * rowb, (f.y1 - f.y0) * rowb);
     if (f.y1 < f.height) return;  // (a picture's last strip, or all of it)
+    if (frame_headers) {
+      // The radio's times are std::chrono::steady_clock's. On macOS that clock also counts the time asleep, which
+      // no other process's monotonic clock does: move both times onto the one named above.
+      const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#ifdef __APPLE__
+      const double shift = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9 - now;
+#else
+      const double shift = 0;
+#endif
+      const auto ns = [shift](double s) { return s > 0 ? static_cast<uint64_t>((s + shift) * 1e9 + 0.5) : 0; };
+      uint8_t h[40] = {'K', 'P', 'F', 'R'};
+      const auto put = [&h](int at, uint64_t v, int bytes) {
+        for (int i = 0; i < bytes; i++) h[at + i] = static_cast<uint8_t>(v >> (8 * i));
+      };
+      put(4, 1, 2), put(6, sizeof h, 2), put(8, picture_no++, 8), put(16, ns(f.times.t_last), 8), put(24, ns(now), 8);
+      put(32, static_cast<uint64_t>(f.width), 2), put(34, static_cast<uint64_t>(f.height), 2), put(36, pic.size(), 4);
+      std::fwrite(h, 1, sizeof h, stdout);
+    }
     std::fwrite(pic.data(), 1, pic.size(), stdout);
     std::fflush(stdout);
   });
