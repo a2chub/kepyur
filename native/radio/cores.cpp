@@ -1,6 +1,6 @@
 #include "cores.h"
 
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 #include <sched.h>
 #endif
 
@@ -8,8 +8,8 @@
 
 namespace kp {
 
-#ifdef __EMSCRIPTEN__
-// a browser has no affinity calls and no cpufreq: every core alike, nothing pinned
+#if defined(__EMSCRIPTEN__) || defined(__APPLE__)
+// a browser has no affinity calls and no cpufreq, and neither has macOS: every core alike, nothing pinned
 int fastest_core(bool *alone) {
   if (alone) *alone = false;
   return -1;
