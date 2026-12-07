@@ -23,11 +23,12 @@ class CentreEstimate {
   // The start is put this far under the reading: the front end's reach is lopsided (more above than below).
   static constexpr double kBiasHz = -20e3;
 
-  // fs: the samples' rate, Hz. band_hz: the band's width (889 carriers of output rate / 1024).
-  CentreEstimate(double fs, double band_hz) : fs_(fs), band_(band_hz), psd_(N, 0.0), win_(N), buf_(N) {
+  // fs: the samples' rate, Hz. band_hz: the band's width (889 carriers of output rate / 1024). blocks: how many
+  // to average (fewer for a display's spectrum, db(), than for a reading).
+  CentreEstimate(double fs, double band_hz, int blocks = BLOCKS) : fs_(fs), band_(band_hz), need_(blocks), psd_(N, 0.0), win_(N), buf_(N) {
     for (int i = 0; i < N; i++) win_[i] = 0.5f - 0.5f * std::cos(2 * float(M_PI) * i / N);
   }
-  bool done() const { return blocks_ >= BLOCKS; }
+  bool done() const { return blocks_ >= need_; }
   // int16 I, Q pairs as the adapter sent them. Whole blocks of N are used, the rest of a call is skipped.
   void push(const int16_t *iq, size_t pairs) {
     for (size_t at = 0; at + N <= pairs && !done(); at += N) {
@@ -70,6 +71,17 @@ class CentreEstimate {
     if (std::fabs(width - band_) > 0.12 * band_) return std::nullopt;  // another signal, or two
     return ((lo + hi) / 2.0 - N / 2) * bin;
   }
+  // The spectrum so far for a display: `bins` values across the whole rate, lowest frequency first, dB (int16 units).
+  std::vector<float> db(int bins) const {
+    std::vector<float> o(bins);
+    const int per = N / bins;
+    for (int i = 0; i < bins; i++) {
+      double s = 0;
+      for (int j = 0; j < per; j++) s += psd_[i * per + j];
+      o[i] = float(10 * std::log10(s / per / std::max(blocks_, 1) / N + 1e-9));
+    }
+    return o;
+  }
   void reset() {
     std::fill(psd_.begin(), psd_.end(), 0.0);
     blocks_ = 0;
@@ -98,6 +110,7 @@ class CentreEstimate {
     }
   }
   double fs_, band_;
+  int need_;
   std::vector<double> psd_;
   std::vector<float> win_;
   std::vector<std::complex<float>> buf_;

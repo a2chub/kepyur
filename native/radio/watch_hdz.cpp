@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "blocks.h"
 #include "cores.h"
@@ -298,6 +300,23 @@ void Radio::watch_hdz(Bank &b) {
           _ctr_adj = adj;  // the next bank rebuilds the resampler and the front end
         }
         _ctr_try++;
+      }
+    }
+  }
+  if (_spec_on < 0) _spec_on = std::getenv("KP_SPECTRUM") != nullptr;
+  if (_spec_on) {  // for tools/viewer
+    if (!_spec && t_ms - _spec_t >= 100) _spec = std::make_unique<hdz::CentreEstimate>(b.fs, 0, 16), _spec_t = t_ms;
+    if (_spec) {
+      _spec->push(_hiq.data(), _hiq.size() / 2);
+      if (_spec->done()) {
+        const auto db = _spec->db(512);
+        std::string o = "{\"spectrum\":{\"centre_hz\":" + std::to_string(int64_t(b.centre_hz)) + ",\"fs\":" + std::to_string(int64_t(b.fs)) +
+                        ",\"start_hz\":" + std::to_string(int64_t(shift)) + ",\"db\":[";
+        char v[16];
+        for (size_t i = 0; i < db.size(); i++) std::snprintf(v, sizeof v, i ? ",%.1f" : "%.1f", db[i]), o += v;
+        o += "]}}\n";
+        std::fputs(o.c_str(), stderr);
+        _spec.reset();
       }
     }
   }

@@ -446,6 +446,11 @@ private:
   double _ctr_adj = 0;
   int64_t _ctr_t = 0;
   int _ctr_try = 0;
+  // KP_SPECTRUM in the environment: ten spectra a second of the watched samples to stderr, one JSON line each
+  // (tools/viewer reads them). DSP thread only.
+  std::unique_ptr<hdz::CentreEstimate> _spec;
+  int64_t _spec_t = 0;
+  int _spec_on = -1;
   std::vector<int16_t> _hiq;    // the bank as int16 I, Q (LA value x 16, as .cs16 recordings)
   std::vector<int16_t> _hiq_b;  // antenna B's
   // antenna B's resampler: a thread between the DSP thread and the front end's queue. Blocks come with antenna A
