@@ -84,6 +84,12 @@ public:
   // equaliser). 0 .. 49: fixed, dB, both systems. < 0: the chip's AGC for both (debug).
   static constexpr double kGainAuto = 999, kGainStart = 12;
   void set_gain(double db);
+  // Sweep lo..hi (Hz) in steps of 20 MHz again and again, decoding nothing: after each step one line on stderr,
+  // {"survey":{"sweep","step","steps","centre_hz","fs","gain_db","seconds","peak","db":[1024]}}: the power
+  // spectrum of `dwell_s` seconds of that step's 40 MS/s (bin 0 = centre - fs/2; flat to +-16.5 MHz), dB of the
+  // raw sample units, and the largest |I| or |Q| in it (2047: clipped). For looking at how busy the band is before
+  // transmitting. Levels of different steps compare only with a fixed gain (set_gain); any other mode ends it.
+  void survey(double lo_hz, double hi_hz, double dwell_s);
   // Analog: the comb filter (PictureOpts::comb: one 3-line comb over whole lines, NTSC and PAL), taken at the next
   // watch(): fine detail kept, no rainbow fringes on it or on OSD text, for more decode CPU. Off by default.
   void set_comb(bool on);
@@ -204,6 +210,10 @@ private:
   double _resume_hz = 0;
   Kind _resume_kind = Kind::Analog;
   double _gain_db = kGainAuto;
+  bool _survey = false;  // Mode::Scan as a survey (survey())
+  double _survey_lo = 0, _survey_hi = 0, _survey_dwell = 0;
+  uint64_t _survey_sweep = 0;  // DSP thread
+  bool _survey_now = false;    // DSP thread: this plan is a survey's
   double _gain_now = -1, _gain_max = 0;  // status: the gain in use (-1: the chip's AGC); the receiver's range
   Diversity _div_req = Diversity::One;  // set_diversity
   int _paths = 1;                       // what the adapter has
@@ -280,6 +290,7 @@ private:
   void measure_snr(const std::vector<cf> &iq, double fs);
   void scan_analog(Bank &b);
   void scan_analog_done();
+  void survey_step();
   void unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b = nullptr);
 
   int _watch_rate = 2;

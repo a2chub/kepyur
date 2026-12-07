@@ -4,6 +4,11 @@
 //   kp_live --watch 5769 [--kind analog|hdz]  watch one frequency (MHz) as that system (default analog), whether
 //                                           or not anything is there
 //   kp_live --test 1 60                     stream test: rate_sel (1 = 40 MS/s, 2 = 20 MS/s), seconds
+//   kp_live --survey 5640 5940 [--dwell MS] --gain DB
+//                                           sweep that range (MHz) again and again without decoding anything: one
+//                                           JSON line per 20 MHz step on stderr with its spectrum (Radio::survey).
+//                                           MS: how long each step is looked at (default 50). Without a fixed
+//                                           gain the chip's AGC sets each step's level and steps do not compare
 //   ... --antennas 2|best                   both of the adapter's antennas: combined, or the better one at a
 //                                           time (default 1: antenna A)
 //   ... --stop-after S                      end the scan after S seconds (watch what it found, else idle)
@@ -46,6 +51,7 @@ static std::atomic<bool> g_stop{false};
 
 int main(int argc, char **argv) {
   std::string mode = "scan";
+  double survey_lo = 0, survey_hi = 0, dwell_ms = 50;
   double mhz = 5769, secs = 60, rec_secs = 0, stop_after = -1, retune_s = -1, retune_mhz = 0, gain = Radio::kGainAuto;
   int systems = kBoth;
   Kind kind = Kind::Analog;
@@ -79,6 +85,11 @@ int main(int argc, char **argv) {
     else if (k == "--test" && i + 2 < argc) { mode = "test"; rate = std::atoi(argv[++i]); secs = std::atof(argv[++i]); }
     else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
     else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
+    else if (k == "--survey" && i + 2 < argc) {
+      mode = "survey";
+      survey_lo = std::atof(argv[++i]);
+      survey_hi = std::atof(argv[++i]);
+    } else if (k == "--dwell" && i + 1 < argc) dwell_ms = std::atof(argv[++i]);
     else if (k == "--frames") frames = true;
     else if (k == "--frame-headers") frame_headers = true;
     else if (k == "--strips") {
@@ -92,7 +103,7 @@ int main(int argc, char **argv) {
     else if (k == "--record" && i + 2 < argc) { rec_secs = std::atof(argv[++i]); rec_prefix = argv[++i]; }
     else if (k == "-v") set_log_debug(true);
     else {
-      std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --test RATE_SEL "
+      std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --survey LO_MHZ HI_MHZ [--dwell MS] | --test RATE_SEL "
                            "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [-v]\n");
       return 2;
     }
@@ -143,7 +154,10 @@ int main(int argc, char **argv) {
   radio.set_strips(strips);
   if (strip_rows) radio.set_hdz_strip_rows(strip_rows);
   if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
-  if (mode == "scan") radio.scan(systems);
+  if (mode == "survey") {
+    if (gain >= Radio::kGainAuto) std::fprintf(stderr, "survey: no --gain given: the chip's AGC sets each step's level, steps do not compare\n");
+    radio.survey(survey_lo * 1e6, survey_hi * 1e6, dwell_ms / 1e3);
+  } else if (mode == "scan") radio.scan(systems);
   else if (mode == "watch") radio.watch(mhz * 1e6, kind);
   else radio.stream_test(rate, secs);
   const auto t0 = std::chrono::steady_clock::now();

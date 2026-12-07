@@ -2,7 +2,9 @@
 // and its scan step (a spectrum of 40 MHz, a sync check on every hump).
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "log.h"
 #include "radio.h"
@@ -261,7 +263,7 @@ void Radio::scan_analog(Bank &b) {
   if (_settle < 0) {
     _settle = kSettleBanks;
     _cap.clear();
-    _cap_need = static_cast<size_t>(kPsdSpan * kFs);  // first just enough for the spectrum
+    _cap_need = static_cast<size_t>((_survey_now ? _survey_dwell : kPsdSpan) * kFs);  // first just enough for the spectrum
     _humps.clear();
   }
   if (_settle > 0) {
@@ -280,6 +282,7 @@ void Radio::scan_analog(Bank &b) {
     _cap.emplace_back(static_cast<int16_t>(wsdr::la_i(w)), static_cast<int16_t>(wsdr::la_q(w)));
   }
   if (_cap.size() < _cap_need) return;
+  if (_survey_now) return survey_step();
   if (_cap_need < static_cast<size_t>(kCapture * kFs)) {
     // spectrum first: a step with no candidate is done now; otherwise keep capturing for the sync check
     std::vector<cf> x(_cap.size());
@@ -293,6 +296,43 @@ void Radio::scan_analog(Bank &b) {
     }
   }
   scan_analog_done();
+}
+
+// A survey's step: its spectrum out, then the next step, or the first again (radio.h).
+void Radio::survey_step() {
+  std::vector<cf> x(_cap.size());
+  float peak = 0;
+  for (size_t i = 0; i < _cap.size(); i++) {
+    x[i] = cf(_cap[i].real(), _cap[i].imag());
+    peak = std::max(peak, std::max(std::fabs(x[i].real()), std::fabs(x[i].imag())));
+  }
+  Psd psd(1024);
+  psd.add(x.data(), x.size());
+  const auto db = psd.db();
+  double gain;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    gain = _gain_now;
+  }
+  char head[256];
+  std::snprintf(head, sizeof head,
+                "{\"survey\":{\"sweep\":%llu,\"step\":%zu,\"steps\":%zu,\"centre_hz\":%.0f,\"fs\":%.0f,\"gain_db\":%.1f,"
+                "\"seconds\":%.4f,\"peak\":%.0f,\"db\":[",
+                (unsigned long long)_survey_sweep, _step, _plan.size(), _cap_centre, kFs, gain, x.size() / kFs, peak);
+  std::string o = head;
+  char v[16];
+  for (size_t i = 0; i < db.size(); i++) std::snprintf(v, sizeof v, i ? ",%.1f" : "%.1f", db[i]), o += v;
+  o += "]}}\n";
+  std::fputs(o.c_str(), stderr);
+  _cap.clear();
+  if (_step + 1 < _plan.size()) {
+    scan_next();
+  } else {  // the sweep is done: again from the first step
+    _survey_sweep++;
+    _step = 0;
+    _settle = -1;
+    tune(_plan[0].hz, 1, _plan[0].kind);
+  }
 }
 
 void Radio::scan_analog_done() {

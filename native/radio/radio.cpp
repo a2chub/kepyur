@@ -257,6 +257,16 @@ void Radio::scan(int systems, double prefer_hz, Kind prefer_kind) {
   else if (_mode == Mode::Watch) _resume_hz = _watch_hz, _resume_kind = _watch_kind;
   else _resume_hz = 0;
   _scan_systems = systems & kBoth ? systems & kBoth : kBoth;
+  _survey = false;
+  _mode = Mode::Scan;
+  _mode_epoch++;
+}
+
+void Radio::survey(double lo_hz, double hi_hz, double dwell_s) {
+  std::lock_guard<std::mutex> l(_m);
+  _survey = true;
+  _survey_lo = lo_hz, _survey_hi = std::max(hi_hz, lo_hz), _survey_dwell = dwell_s;
+  _resume_hz = 0;
   _mode = Mode::Scan;
   _mode_epoch++;
 }
@@ -439,11 +449,19 @@ void Radio::dsp_loop() {
         _live = static_cast<int>(kind);
       } else if (mode == Mode::Scan) {
         int systems;
+        double lo, hi;
         {
           std::lock_guard<std::mutex> l(_m);
           systems = _scan_systems;
+          _survey_now = _survey;
+          lo = _survey_lo, hi = _survey_hi;
         }
         _plan.clear();
+        _survey_sweep = 0;
+        if (_survey_now) {  // steps of the analog scan's size, the first centred half a step above lo
+          systems = 0;
+          for (double c = lo + kStep / 2; c - kStep / 2 < hi; c += kStep) _plan.push_back({Kind::Analog, c, ""});
+        }
         // HDZero's channels first: its eight steps are done in a third of a second
         if (KP_HDZ && (systems & kHdz))
           for (const auto &ch : kRaceband) _plan.push_back({Kind::Hdz, ch.second, ch.first});
