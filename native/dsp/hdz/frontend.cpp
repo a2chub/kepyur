@@ -221,7 +221,9 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Format format
       pow_bins_(N),
       seen_(look_ + 1, Seen{nullptr, 0}),
       cells_(layout_.max_cells) {
-  if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
+  // (push only: push_resampled's caller has its own resamplers)
+  rs_.remove_dc();
+  if (ants_ == 2) rs_b_.remove_dc();
 }
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {

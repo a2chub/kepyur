@@ -236,7 +236,7 @@ void Radio::watch_hdz(Bank &b) {
       best = _div_req == Diversity::Best && _paths >= 2;
     }
     if (asked && !two && !best) KP_LOGW("radio: one antenna (the adapter has one path)");
-    if (two) _rs->remove_dc();  // the offset of both antennas is taken out (resample.h); B's side: resample_b_loop
+    _rs->remove_dc();  // the adapter's offset is taken out (resample.h); B's side: resample_b_loop
     // (Best: the selector takes each antenna's own offset out before the one resampler)
     _two = two;
     _best = best;

@@ -19,8 +19,10 @@ class Resampler {
   explicit Resampler(double offset_hz, int output_msps = 27, int input_msps = 40);
   size_t capacity(size_t pairs) const { return pairs * up_ / down_ + 2; }
   // Take the input's offset out before the mixer: the mean of each whole BLOCK of inputs, as a running mean of the
-  // last 64, comes off the blocks after it. For two antennas (the 8812BU's path B has ~21 LSB, 12 dB over one
-  // carrier: on a channel tuned without a shift it fills the signal's empty centre). Call before the first process.
+  // last 64, comes off the blocks after it. The 8812BU's path B has ~21 LSB, 12 dB over one carrier: on a channel
+  // tuned without a shift it fills the signal's empty centre. Path A of one adapter measured I 167, Q 368 LSB
+  // under a signal of 1580 LSB rms at 20 MS/s: Narrow does not decode with that left in. Call before the first
+  // process.
   void remove_dc() { dc_ = true; }
   // Shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold capacity(pairs) values.
   // State carries across calls: any chunking gives the same output. Returns the number of values written.

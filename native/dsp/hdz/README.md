@@ -570,6 +570,9 @@ above uses. `FrontEnd(offset, avg, 2)` / `hdz_replay --b` decode the two togethe
   a shift (R2) it fills the empty centre and antenna B alone never locks. (First built as a pass of its own over
   the samples, which cost a third of a resampler; in the mixer it is 6 % of one, `--bench` resample 0.486 → 0.518 s
   for the two.)
+  With one antenna the offset comes out too (2026-12-07): path A of another 8812BU measured I 167, Q 368 LSB under
+  a signal of 1580 LSB rms at 20 MS/s, and Narrow 540p60 did not decode with it left in (locked, EVM about -8 dB,
+  no link packets); with it out, EVM -20 to -22 dB.
 - Both antennas hear the same transmitter through the same receiver clock, so timing, carrier and pilot phase are
   common: one set of loops, driven by the sum of both antennas' prefix correlation and continual pilots (each pilot
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
