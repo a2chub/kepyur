@@ -1,7 +1,7 @@
 [submodule "third_party/wifi-sdr"]
 	path = third_party/wifi-sdr
-	url = https://github.com/gilankpam/wifi-sdr.git
-	branch = kepyur-base
+	url = https://github.com/a2chub/wifi-sdr.git
+	branch = macos-usb3
 [submodule "third_party/libusb"]
 	path = third_party/libusb
 	url = https://github.com/libusb/libusb.git
