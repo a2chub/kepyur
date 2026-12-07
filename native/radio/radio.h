@@ -30,6 +30,7 @@
 #define KP_HDZ 1
 #endif
 #if KP_HDZ
+#include "centre.h"
 #include "hdz.h"
 #include "detect.h"
 #include "resample.h"
@@ -438,6 +439,13 @@ private:
   hdz::FrontEnd::FrameFn _on_cells;  // used by the equalizer thread
   std::atomic<uint64_t> _watch_id{0};
   double _rs_shift = 0;
+  // Where the watch starts looking is the band's measured middle, not the channel's number (centre.h). DSP thread
+  // only. _ctr_adj: Hz added to the bank's shift; _ctr_t: when the last reading ended, ms; _ctr_try: readings
+  // since the picture was last good (each starts a little elsewhere).
+  std::unique_ptr<hdz::CentreEstimate> _ce;
+  double _ctr_adj = 0;
+  int64_t _ctr_t = 0;
+  int _ctr_try = 0;
   std::vector<int16_t> _hiq;    // the bank as int16 I, Q (LA value x 16, as .cs16 recordings)
   std::vector<int16_t> _hiq_b;  // antenna B's
   // antenna B's resampler: a thread between the DSP thread and the front end's queue. Blocks come with antenna A

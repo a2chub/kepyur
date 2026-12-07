@@ -95,7 +95,7 @@ hdz_replay --coef-from-bits CELLS_FILE FRAME OUT_PREFIX
 
 | flag | |
 |---|---|
-| `--offset HZ` | where the carrier sits in the recording (default −1.98e6, R1 tuned 5660 MHz) |
+| `--offset HZ` | where the carrier sits in the recording (default −1.98e6, R1 tuned 5660 MHz); `auto`: read from the band's edges (`centre.h`, below) |
 | `--b REC-b.cs16` | the second antenna's recording (the adapter's path B, as `wsdr_probe --dma 4 --path ab` writes it): both are decoded together, see "Two antennas" |
 | `--start S`, `--seconds S` | part of the recording to decode (also with `--bench`) |
 | `--snr DB` | white noise added to each antenna: the recording's power (antenna A's first chunk, DC out) that many dB over the noise inside the signal's 23 MHz. The recording's own noise is still in it |
@@ -558,6 +558,28 @@ Cost: equalize + demap 0.145 → 0.175 s for 2 s of signal on the PC (the Viterb
 On the Quest 3S (2026-11-22, `logs/*quest3s-osd`) the overlay drew the name, voltage and timer (30 × 16, before the
 goggles' layout went in; that layout has not been seen on a device). Not tried: a 50 × 18 or 53 × 20 screen from a
 real FC (the layouts are the firmware's and the goggles'); the Betaflight font only, whatever FC the status names.
+
+## Where the search starts (2026-12-07)
+
+The front end finds the carrier only when it starts looking within about −120 … +75 kHz of it (start − carrier;
+recordings of a Race V3 on R2 and R4, Narrow, replayed with `--offset` stepped). Further off it locks one or more
+carriers aside (16.6 kHz apart on Narrow) and reads noise: locked, EVM about −8 dB, no link packets. A transmitter
+is off its channel by its crystal and moves with its temperature: the same VTX sat at −885 kHz of the adapter's
+centre with a fan on it and at −825 kHz a few minutes after the fan was stopped, and the watch that had been
+decoding no longer did.
+
+`CentreEstimate` (centre.h) measures the place instead: the mean spectrum of 240 blocks of 4096 samples (49 ms at
+20 MS/s), the adapter's own offset masked, smoothed over 41 bins; the band is the stretch above the level halfway
+between the spectrum's 70th and 5th percentile, and the carrier is its middle. A reading counts only when the
+stretch is within 12 % of 889 carriers wide and stands 10 dB over the floor. On six recordings (R2 and R4, 20 and
+40 MS/s, two adapters, cooled and not) the reading was within 23 kHz of the carrier the front end then locked.
+
+- Live (`watch_hdz`): a reading at the start of every watch, and again every 2.5 s while nothing is locked or what
+  is locked has EVM over −12 dB and no link packet for 1.5 s. The search starts 20 kHz under the reading (the reach
+  is lopsided), then 80 kHz under, then 40 kHz over on the next tries. A change under 15 kHz is left alone; a band
+  over 600 kHz from the channel is not taken for it.
+- `hdz_replay --offset auto`: the same reading from the first blocks of the part replayed.
+- Not done: following the carrier while locked. A drift past the reach is only seen once the picture is gone.
 
 ## Two antennas (2026-11-24)
 

@@ -5,7 +5,7 @@
 //       load the recording into memory, decode it three times, print the best speed and the time per stage
 //   hdz_replay --picture MODE CELLS_FILE                     one Nano 90 picture (720p60, 540p90 or 540p60) to stdout
 //   hdz_replay --from-bits CELLS_FILE [--frame N]             RGBX frames (960 x 720 x 4) of a dump to stdout
-//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--frames | --bits OUT]
+//   hdz_replay REC.cs16 [--offset HZ|auto] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--frames | --bits OUT]
 //       [--format legacy|720p60|540p90|540p60] [--msps 40|20]
 //       decode a recording (40 MS/s by default), read and pushed in chunks of PAIRS (default 65536); prints the status and the
 //       speed (wall time of push against recording time). --frames: RGBX frames to stdout (the text then goes to
@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "blocks.h"
+#include "centre.h"
 #include "frontend.h"
 #include "hdz.h"
 #include "select.h"
@@ -108,6 +109,7 @@ struct Args {
   const char *rec = nullptr, *bits = nullptr, *b = nullptr;  // b: the second antenna's recording
   double offset = -1.98e6, start = 0, seconds = 1e30, snr = 99;  // snr: dB of white noise to add (99: none)
   int avg = 8, input_msps = 40;
+  bool auto_offset = false;
   hdz::Format format = hdz::Format::Legacy;
   double fs() const { return input_msps * 1e6; }
   size_t chunk = 65536;
@@ -142,10 +144,23 @@ int replay(const Args &a) {
   if (a.bits && !bits) die("cannot write ", a.bits);
   if (a.select && !a.b) die("--select needs --b");
   const int ants = a.b && !a.select ? 2 : 1;
+  double offset = a.offset;
+  if (a.auto_offset) {  // the first 49 ms (at 20 MS/s) of what will be replayed, then back to where it began
+    const auto &lay = hdz::picture(a.format);
+    hdz::CentreEstimate ce(a.fs(), 889.0 * lay.msps * 1e6 / 1024);
+    const long at = std::ftell(in);
+    std::vector<int16_t> e(2 * hdz::CentreEstimate::N);
+    while (!ce.done() && std::fread(e.data(), 4, hdz::CentreEstimate::N, in) == size_t(hdz::CentreEstimate::N)) ce.push(e.data(), hdz::CentreEstimate::N);
+    std::fseek(in, at, SEEK_SET);
+    const auto c = ce.carrier_hz();
+    if (!c) die("--offset auto: no band of the format's width in ", a.rec);
+    offset = *c + hdz::CentreEstimate::kBiasHz;
+    std::fprintf(stderr, "offset auto: band centre %.0f Hz, starting at %.0f Hz\n", *c, offset);
+  }
   hdz::AntennaSelect sel(a.input_msps);
   uint64_t on_b = 0, chunks = 0;
-  hdz::FrontEnd fe(a.offset, a.avg, ants, a.format, a.input_msps);  // --bits: the front end alone
-  hdz::Decoder dec({a.offset, a.avg, ants, a.format, a.input_msps});
+  hdz::FrontEnd fe(offset, a.avg, ants, a.format, a.input_msps);  // --bits: the front end alone
+  hdz::Decoder dec({offset, a.avg, ants, a.format, a.input_msps});
   hdz::AntennaPrep prep(a.input_msps);
   std::vector<int16_t> buf(2 * a.chunk), buf_b(in_b ? 2 * a.chunk : 0);
   std::vector<uint8_t> padded(fe.layout().max_cells);
@@ -286,7 +301,10 @@ int main(int argc, char **argv) {
     a.rec = argv[1];
     for (int i = 2; i < argc; i++) {
       const bool more = i + 1 < argc;
-      if (more && !std::strcmp(argv[i], "--offset")) a.offset = std::atof(argv[++i]);
+      if (more && !std::strcmp(argv[i], "--offset")) {
+        if (!std::strcmp(argv[++i], "auto")) a.auto_offset = true;  // read from the band's edges (centre.h)
+        else a.offset = std::atof(argv[i]);
+      }
       else if (more && !std::strcmp(argv[i], "--format")) {
         if (!hdz::parse_format(argv[++i], a.format) || a.format == hdz::Format::Auto) die("invalid replay format ", argv[i]);
       }
@@ -309,7 +327,8 @@ int main(int argc, char **argv) {
       else die("unknown argument ", argv[i]);
     }
     if (a.input_msps == 20 && a.format != hdz::Format::Narrow60) die("20 MS/s requires --format 540p60");
+    if (a.bench && a.auto_offset) die("--offset auto is not for ", "--bench");
     return a.bench ? bench(a) : replay(a);
   }
-  die("usage: hdz_replay --picture MODE CELLS_FILE | --coef-from-bits CELLS_FILE FRAME OUT_PREFIX | --from-bits CELLS_FILE [--frame N] | REC.cs16 [--format legacy|720p60|540p90|540p60] [--msps 40|20] [--b REC-b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames | --bits OUT]");
+  die("usage: hdz_replay --picture MODE CELLS_FILE | --coef-from-bits CELLS_FILE FRAME OUT_PREFIX | --from-bits CELLS_FILE [--frame N] | REC.cs16 [--format legacy|720p60|540p90|540p60] [--msps 40|20] [--b REC-b.cs16 [--select]] [--offset HZ|auto] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames | --bits OUT]");
 }

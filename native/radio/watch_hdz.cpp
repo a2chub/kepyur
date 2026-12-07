@@ -216,17 +216,25 @@ void Radio::tick_hdz(double dt) {
 void Radio::watch_hdz(Bank &b) {
   const auto t_in = Clock::now();
   double req;
+  bool bad;  // nothing locked, or locked beside the carrier (reads noise: no link packets)
+  const int64_t t_ms = now_ms();
   {
     std::lock_guard<std::mutex> l(_m);
     req = _req_hz;
+    bad = !_vstat.locked || (_vstat.evm_db > -12 && (!_link_seen || t_ms - _link_seen > 1500));
   }
   // ignore banks from before the retune
   const auto &p = hdz::picture(_format);
   if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != p.input_msps() * 1e6) return;
-  if (!_rs || b.shift_hz != _rs_shift) {
-    // the carrier sits at shift_hz (requested - hardware centre) in the samples
-    _rs = std::make_unique<hdz::Resampler>(b.shift_hz, p.msps, p.input_msps());
-    _rs_shift = b.shift_hz;
+  if (!_rs) {  // a new watch: measure where its carrier is before anything else
+    _ctr_adj = 0, _ctr_t = 0, _ctr_try = 0;
+    _ce = std::make_unique<hdz::CentreEstimate>(b.fs, 889.0 * p.msps * 1e6 / 1024);
+  }
+  const double shift = b.shift_hz + _ctr_adj;
+  if (!_rs || shift != _rs_shift) {
+    // the carrier sits at shift_hz (requested - hardware centre) in the samples, plus what was measured
+    _rs = std::make_unique<hdz::Resampler>(shift, p.msps, p.input_msps());
+    _rs_shift = shift;
     _watch_id++;
     bool two, best, asked;
     {
@@ -246,7 +254,7 @@ void Radio::watch_hdz(Bank &b) {
     _ant_active = best ? 0 : -1;
     _lv_power = _lv_power_b = 0;
     _lv_banks = 0;
-    KP_LOGI("radio: watching, carrier at %+.3f MHz of the centre %.1f MHz, %s", b.shift_hz / 1e6, b.centre_hz / 1e6,
+    KP_LOGI("radio: watching, carrier at %+.3f MHz of the centre %.1f MHz, %s", shift / 1e6, b.centre_hz / 1e6,
             two ? "two antennas, combined" : best ? "two antennas, the better one at a time" : "one antenna");
   } else if (b.gen != _gen_seen) {
     // same settings: keep the front end; it re-locks onto the restarted stream within a frame
@@ -270,6 +278,28 @@ void Radio::watch_hdz(Bank &b) {
     std::fwrite(_hiq.data(), 4, ns, _rec);
     if (_rec_b) std::fwrite(_hiq_b.data(), 4, ns, _rec_b);
     record_wrote(ns);
+  }
+  // read the band's middle (centre.h) at the start of a watch, and again while nothing good is locked.
+  if (!bad) _ctr_try = 0;
+  else if (!_ce && t_ms - _ctr_t > 2500) _ce = std::make_unique<hdz::CentreEstimate>(b.fs, 889.0 * p.msps * 1e6 / 1024);
+  if (_ce) {
+    _ce->push(_hiq.data(), _hiq.size() / 2);
+    if (_ce->done()) {
+      const auto c = _ce->carrier_hz();
+      _ce.reset();
+      _ctr_t = t_ms;
+      static constexpr double kStart[] = {hdz::CentreEstimate::kBiasHz, -80e3, 40e3};  // the first, then to its sides
+      if (!c) KP_LOGW("radio: centre: no band of this format's width in the samples");
+      else {
+        const double adj = std::round((*c + kStart[_ctr_try % 3] - b.shift_hz) / 1e3) * 1e3;
+        if (std::fabs(adj) > 600e3) KP_LOGW("radio: centre: band at %+.0f kHz of the channel, too far to be it", adj / 1e3);
+        else if (std::fabs(adj - _ctr_adj) > 15e3) {
+          KP_LOGI("radio: centre: band's middle %+.0f kHz of the channel (try %d), starting there", (*c - b.shift_hz) / 1e3, _ctr_try);
+          _ctr_adj = adj;  // the next bank rebuilds the resampler and the front end
+        }
+        _ctr_try++;
+      }
+    }
   }
   if (_auto_format && detect_hdz(b, req)) return;
   gain_bank();
