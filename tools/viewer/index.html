@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>HDZero 受信ビューワー</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --line:#2c313a; --text:#e6e8ec; --dim:#8b93a1; --accent:#4fb3ff; --ok:#49c98b; --warn:#f0b84a; --bad:#f06a6a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system, "Hiragino Sans", sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:end; padding:12px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--dim); }
+  select, input[type=number], button { font:inherit; color:var(--text); background:#262a32; border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  input[type=number] { width:100px; }
+  button { cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#08121c; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .toggles { display:flex; gap:14px; margin-left:auto; align-self:center; }
+  .toggles label { flex-direction:row; align-items:center; gap:6px; color:var(--text); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:16px; padding:16px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  .video { position:relative; background:#000; border:1px solid var(--line); border-radius:8px; overflow:hidden; aspect-ratio:4/3; }
+  .video img { width:100%; height:100%; object-fit:contain; display:block; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; gap:14px; align-items:center; justify-content:center; background:rgba(10,12,16,.72); text-align:center; padding:20px; }
+  .overlay[hidden] { display:none; }
+  .spinner { width:44px; height:44px; border:4px solid #3a404c; border-top-color:var(--accent); border-radius:50%; animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .phase { font-size:16px; font-weight:600; }
+  .steps { display:flex; gap:8px; font-size:12px; color:var(--dim); flex-wrap:wrap; justify-content:center; }
+  .steps span.on { color:var(--accent); font-weight:600; }
+  .steps span.done { color:var(--ok); }
+  .err { color:var(--bad); max-width:460px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin-top:16px; }
+  .panel h2 { margin:0 0 8px; font-size:13px; color:var(--dim); font-weight:600; }
+  canvas { width:100%; display:block; border-radius:4px; background:#0d0f13; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:3px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  td:first-child { color:var(--dim); }
+  td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  pre { margin:0; font:11px/1.45 ui-monospace, Menlo, monospace; color:var(--dim); white-space:pre-wrap; word-break:break-all; max-height:220px; overflow:auto; }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--dim); margin-top:6px; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:14px; height:0; border-top:2px solid; vertical-align:middle; margin-right:5px; }
+</style>
+</head>
+<body>
+<header>
+  <label>チャンネル
+    <select id="ch"></select>
+  </label>
+  <label>周波数 (MHz)
+    <input id="mhz" type="number" step="0.05" min="5000" max="6000">
+  </label>
+  <label>形式
+    <select id="fmt">
+      <option value="540p60">Narrow 540p60</option>
+      <option value="720p60">Wide 720p60 (Nano 90)</option>
+      <option value="540p90">Wide 540p90</option>
+      <option value="legacy">Wide 720p60 (従来)</option>
+    </select>
+  </label>
+  <label>アンテナ
+    <select id="ant"><option value="1">1 本</option><option value="2">2 本合成</option><option value="best">良い方</option></select>
+  </label>
+  <button id="start" class="primary">受信開始</button>
+  <button id="stop">停止</button>
+  <div class="toggles">
+    <label><input type="checkbox" id="showSpec" checked> スペクトラム</label>
+    <label><input type="checkbox" id="showFall" checked> ウォーターフォール</label>
+  </div>
+</header>
+<main>
+  <section>
+    <div class="video">
+      <img id="video" alt="">
+      <div class="overlay" id="overlay">
+        <div class="spinner" id="spinner" hidden></div>
+        <div class="phase" id="phase">チャンネルを選んで「受信開始」を押してください</div>
+        <div class="steps" id="steps" hidden>
+          <span data-p="usb">USB 3 の確認</span><span>›</span>
+          <span data-p="opening">ドングルを開く</span><span>›</span>
+          <span data-p="centring">中心を測る</span><span>›</span>
+          <span data-p="locking">同期を取る</span>
+        </div>
+        <div class="err" id="err"></div>
+      </div>
+    </div>
+    <div class="panel" id="specPanel">
+      <h2>スペクトラム（受信している帯域全体、dB）</h2>
+      <canvas id="spec" width="1200" height="220"></canvas>
+      <div class="legend">
+        <span><i style="border-color:#f0b84a;border-top-style:dashed"></i>選んだチャンネルの周波数</span>
+        <span><i style="border-color:#49c98b"></i>同期している中心</span>
+        <span><i style="border-color:#8b93a1;border-top-style:dotted"></i>受信機の中心</span>
+      </div>
+    </div>
+    <div class="panel" id="fallPanel">
+      <h2>ウォーターフォール（上が新しい、約 20 秒分）</h2>
+      <canvas id="fall" width="512" height="200" style="image-rendering:pixelated;height:200px"></canvas>
+    </div>
+  </section>
+  <aside>
+    <div class="panel" style="margin-top:0">
+      <h2>受信の状態</h2>
+      <table id="stats"></table>
+    </div>
+    <div class="panel">
+      <h2>ログ</h2>
+      <pre id="logs"></pre>
+    </div>
+  </aside>
+</main>
+<script>
+const CH = {R1:5658,R2:5695,R3:5732,R4:5769,R5:5806,R6:5843,R7:5880,R8:5917,F1:5740,F2:5760,F4:5800};
+const $ = id => document.getElementById(id);
+const PHASE = {
+  usb:'USB 3 の接続を確かめています', opening:'ドングルを開いています', centring:'電波の中心を測っています',
+  locking:'映像に同期しています', live:'', idle:'チャンネルを選んで「受信開始」を押してください', error:'受信できません'
+};
+const ORDER = ['usb','opening','centring','locking'];
+
+for (const [k,v] of Object.entries(CH)) $('ch').add(new Option(`${k}（${v} MHz）`, k));
+$('ch').add(new Option('手入力', ''));
+$('ch').value = localStorage.ch ?? 'R4';
+$('fmt').value = localStorage.fmt ?? '540p60';
+$('ant').value = localStorage.ant ?? '1';
+const syncMhz = () => { if ($('ch').value) $('mhz').value = CH[$('ch').value]; };
+syncMhz();
+if (!$('ch').value && localStorage.mhz) $('mhz').value = localStorage.mhz;
+$('ch').onchange = syncMhz;
+$('mhz').oninput = () => { const hit = Object.entries(CH).find(([,v]) => v == $('mhz').value); $('ch').value = hit ? hit[0] : ''; };
+for (const id of ['showSpec','showFall']) {
+  $(id).checked = localStorage[id] !== '0';
+  $(id).onchange = () => { localStorage[id] = $(id).checked ? '1' : '0'; applyToggles(); };
+}
+function applyToggles() { $('specPanel').hidden = !$('showSpec').checked; $('fallPanel').hidden = !$('showFall').checked; }
+applyToggles();
+
+const post = (path, body) => fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body ?? {})});
+$('start').onclick = async () => {
+  localStorage.ch = $('ch').value; localStorage.fmt = $('fmt').value; localStorage.ant = $('ant').value; localStorage.mhz = $('mhz').value;
+  fallCtx.clearRect(0, 0, 512, 200);
+  await post('/start', {mhz:+$('mhz').value, format:$('fmt').value, antennas:$('ant').value});
+  $('video').src = '/video?' + Date.now();
+};
+$('stop').onclick = async () => { await post('/stop'); $('video').removeAttribute('src'); };
+
+const specCtx = $('spec').getContext('2d'), fallCtx = $('fall').getContext('2d');
+let specSeq = -1, lo = 30, hi = 90, lastCentre = 0, reqShown = '';
+function colour(t) {  // 0..1 -> dark blue, cyan, yellow, white
+  t = Math.max(0, Math.min(1, t));
+  const stops = [[8,10,40],[20,60,160],[30,170,190],[240,210,70],[255,255,255]];
+  const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  return stops[i].map((c, k) => Math.round(c + (stops[i+1][k] - c) * f));
+}
+function drawSpectrum(s, st, req) {
+  const db = s.db, n = db.length, W = 1200, H = 220, pad = 22;
+  const sorted = [...db].sort((a,b) => a-b);
+  lo += (sorted[Math.floor(n*0.05)] - 6 - lo) * 0.2; hi += (sorted[n-1] + 4 - hi) * 0.2;
+  const x = i => i / (n - 1) * W, y = v => pad + (1 - (v - lo) / (hi - lo)) * (H - pad - 18);
+  const fx = hz => ((hz - s.centre_hz) / s.fs + 0.5) * W;
+  if ($('showSpec').checked) {
+    specCtx.clearRect(0, 0, W, H);
+    specCtx.strokeStyle = '#2c313a'; specCtx.fillStyle = '#8b93a1'; specCtx.font = '11px sans-serif'; specCtx.lineWidth = 1;
+    for (let m = Math.ceil((s.centre_hz - s.fs/2) / 2e6) * 2e6; m < s.centre_hz + s.fs/2; m += 2e6) {
+      specCtx.beginPath(); specCtx.moveTo(fx(m), pad); specCtx.lineTo(fx(m), H - 18); specCtx.stroke();
+      specCtx.fillText((m/1e6).toFixed(0), fx(m) - 12, H - 4);
+    }
+    for (let v = Math.ceil(lo/10)*10; v < hi; v += 10) {
+      specCtx.beginPath(); specCtx.moveTo(0, y(v)); specCtx.lineTo(W, y(v)); specCtx.stroke();
+      specCtx.fillText(v + ' dB', 4, y(v) - 3);
+    }
+    specCtx.beginPath();
+    db.forEach((v, i) => i ? specCtx.lineTo(x(i), y(v)) : specCtx.moveTo(x(i), y(v)));
+    specCtx.strokeStyle = '#4fb3ff'; specCtx.lineWidth = 1.5; specCtx.stroke();
+    specCtx.lineTo(W, H - 18); specCtx.lineTo(0, H - 18); specCtx.closePath();
+    specCtx.fillStyle = 'rgba(79,179,255,.12)'; specCtx.fill();
+    const mark = (hz, col, dash, text) => {
+      specCtx.save(); specCtx.strokeStyle = col; specCtx.fillStyle = col; specCtx.setLineDash(dash); specCtx.lineWidth = 1.5;
+      specCtx.beginPath(); specCtx.moveTo(fx(hz), pad - 6); specCtx.lineTo(fx(hz), H - 18); specCtx.stroke();
+      specCtx.setLineDash([]); specCtx.fillText(text, Math.min(W - 90, fx(hz) + 4), 12); specCtx.restore();
+    };
+    mark(s.centre_hz, '#8b93a1', [2,3], '');
+    if (req?.mhz) mark(req.mhz * 1e6, '#f0b84a', [6,4], '');
+    const v = st?.video;
+    if (v?.locked) mark(s.centre_hz + v.carrier_hz, '#49c98b', [], ((s.centre_hz + v.carrier_hz)/1e6).toFixed(3) + ' MHz');
+  }
+  if ($('showFall').checked) {
+    fallCtx.drawImage($('fall'), 0, 0, 512, 199, 0, 1, 512, 199);
+    const row = fallCtx.createImageData(512, 1);
+    for (let i = 0; i < 512; i++) {
+      const c = colour((db[Math.floor(i * n / 512)] - lo) / (hi - lo));
+      row.data.set([c[0], c[1], c[2], 255], i * 4);
+    }
+    fallCtx.putImageData(row, 0, 0);
+  }
+}
+function cls(ok, warn) { return ok ? 'ok' : warn ? 'warn' : 'bad'; }
+function drawStats(st, req) {
+  if (!st) { $('stats').innerHTML = ''; return; }
+  const v = st.video ?? {}, l = st.link ?? {};
+  const offKhz = v.locked && req?.mhz && lastCentre ? ((lastCentre + v.carrier_hz) - req.mhz * 1e6) / 1e3 : null;
+  const rows = [
+    ['同期', v.locked ? '<span class="ok">同期中</span>' : '<span class="warn">探索中</span>'],
+    ['読み取り誤差', v.locked ? `<span class="${cls(v.evm_db < -17, v.evm_db < -12)}">${v.evm_db.toFixed(1)} dB</span>` : '—'],
+    ['フレームレート', `${Math.round(v.fps ?? 0)} fps`],
+    ['コマ（取りこぼし）', `${v.frames ?? 0}（${v.dropped ?? 0}）`],
+    ['チャンネルからのずれ', offKhz === null ? '—' : `${offKhz >= 0 ? '+' : ''}${offKhz.toFixed(0)} kHz`],
+    ['VTX の時計のずれ', v.locked ? `${v.clock_ppm.toFixed(1)} ppm` : '—'],
+    ['状態パケット（誤り）', `${l.packets ?? 0}（${l.bad ?? 0}）`],
+    ['形式コード', l.format_code != null ? '0x' + l.format_code.toString(16) : '—'],
+    ['VTX 温度の値', l.vtx_temp || '—'],
+    ['信号と雑音の比', (st.ant_snr_db ?? []).map(x => x.toFixed(1)).join(' / ') + ' dB'],
+    ['ゲイン / レベル', `${st.gain_db} dB / ${Math.round(st.level ?? 0)}`],
+    ['USB', `<span class="${cls(st.usb3 && !st.usb_unstable, st.usb3)}">${st.usb3 ? 'USB 3' : 'USB 2'}${st.usb_unstable ? '（不安定）' : ''}</span>`],
+    ['受信の再起動', `<span class="${cls(!st.restarts, st.restarts < 5)}">${st.restarts}</span>`],
+    ['遅れ（受信→コマ）', v.latency_ms != null ? v.latency_ms.toFixed(1) + ' ms' : (st.latency?.total != null ? st.latency.total.toFixed(1) + ' ms' : '—')],
+  ];
+  $('stats').innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+}
+async function poll() {
+  try {
+    const s = await (await fetch('/state?spec=' + specSeq)).json();
+    const busy = ORDER.includes(s.phase);
+    $('overlay').hidden = s.phase === 'live';
+    $('spinner').hidden = !busy;
+    $('steps').hidden = !busy;
+    $('phase').textContent = (s.phase === 'locking' && s.no_band ? 'このチャンネルに HDZero の電波が見つかりません。探し続けています' : PHASE[s.phase]) + (busy ? `（${s.elapsed.toFixed(0)} 秒）` : '');
+    $('err').textContent = s.phase === 'error' ? s.error : '';
+    document.querySelectorAll('#steps span[data-p]').forEach(e => {
+      const a = ORDER.indexOf(e.dataset.p), b = ORDER.indexOf(s.phase);
+      e.className = a === b ? 'on' : a < b ? 'done' : '';
+    });
+    drawStats(s.status, s.req);
+    $('logs').textContent = s.logs.slice(-25).join('\n');
+    if (s.spectrum) { specSeq = s.spec_seq; lastCentre = s.spectrum.centre_hz; drawSpectrum(s.spectrum, s.status, s.req); }
+    const key = JSON.stringify(s.req ?? {});
+    if (s.req?.mhz && key !== reqShown && s.phase !== 'idle') {  // what is running, e.g. after a reload
+      reqShown = key; $('mhz').value = s.req.mhz; $('mhz').oninput(); $('fmt').value = s.req.format; $('ant').value = s.req.antennas;
+    }
+    if (s.phase !== 'idle' && s.phase !== 'error' && !$('video').getAttribute('src')) $('video').src = '/video?' + Date.now();
+  } catch (e) { $('phase').textContent = 'ビューワーのサーバーに接続できません'; $('overlay').hidden = false; $('spinner').hidden = true; }
+  setTimeout(poll, 100);
+}
+poll();
+</script>
+</body>
+</html>
