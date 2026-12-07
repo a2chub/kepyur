@@ -26,11 +26,14 @@ FORMATS = {"540p60": (720, 540), "720p60": (960, 720), "540p90": (720, 540), "le
 
 
 def find_adapter():
-    """The 8812BU in the USB tree: bus, port path, and whether it is on SuperSpeed now (IOKit's USBSpeed >= 3)."""
+    """The 8812BU in the USB tree: bus, port path, and whether it is on SuperSpeed now.
+
+    IOKit's "Device Speed" is 2 at high speed and 3 at SuperSpeed. ("USBSpeed" is one more: 3 and 4. Reading it as
+    ">= 3 is SuperSpeed" took an adapter that had fallen back to USB 2 for one on USB 3.)"""
     out = subprocess.run(["ioreg", "-r", "-c", "IOUSBHostDevice", "-n", "802.11ac NIC", "-l", "-w0"],
                          capture_output=True, text=True).stdout
     loc = re.search(r'"locationID" = (\d+)', out)
-    speed = re.search(r'"USBSpeed" = (\d+)', out)
+    speed = re.search(r'"Device Speed" = (\d+)', out)
     if not loc or not speed:
         return None
     h = "%08x" % int(loc[1])
