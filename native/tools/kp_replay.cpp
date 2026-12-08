@@ -14,6 +14,7 @@
 //       [--filter-mhz N] [--filter-tuned]
 //       the channel filter's thresholds and widths (ChannelFilterTuning), to try others; --filter-mhz: N MHz wide
 //       whatever the sync's noise (0: out). --filter-tuned: the proposed thresholds (ChannelFilterTuning::tuned).
+//   --click-repair: the clicks of a weak signal taken out of the discriminator's output (dsp/click_repair.h)
 //   kp_replay REC.cs16 --b REC-b.cs16 [--only-b] [--select] [--skew N]
 //       the second antenna's recording beside it (kepyur's own two-antenna recordings): both are combined
 //       (dsp/combine.h) and decoded. --only-b: antenna B alone, to compare. --select: the cleaner antenna alone
@@ -82,6 +83,7 @@ int main(int argc, char **argv) {
     else if (k == "--filter-depths") o.filter.depths = static_cast<float>(std::atof(v()));
     else if (k == "--filter-min") o.filter.min_mhz = static_cast<float>(std::atof(v()));
     else if (k == "--filter-max") o.filter.max_mhz = static_cast<float>(std::atof(v()));
+    else if (k == "--click-repair") o.click_repair = true;
     else if (k == "--b") file_b = v();
     else if (k == "--only-b") only_b = true;
     else if (k == "--select") select = true;
@@ -95,6 +97,8 @@ int main(int argc, char **argv) {
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]\n"
                            "       [--filter-on X] [--filter-off Y] [--filter-depths D] [--filter-min MHZ] [--filter-max MHZ]\n"
                            "       [--filter-mhz N] [--filter-tuned]\n");
+      std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [-v]\n"
+                           "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter] [--click-repair]\n");
       return 2;
     }
   }
@@ -346,6 +350,9 @@ int main(int argc, char **argv) {
   for (size_t w = 0; w < at_width.size(); w++)
     if (at_width[w]) std::fprintf(stderr, " %zu MHz %.0f%%", w, 100.0 * at_width[w] / std::max<size_t>(1, blocks));
   std::fprintf(stderr, "\n");
+  if (o.click_repair)
+    std::fprintf(stderr, "click repair: %llu clicks (%.0f a second), %llu dips evened out (%.0f a second)\n",
+                 (unsigned long long)s.clicks, s.clicks / (done / fs), (unsigned long long)s.dips, s.dips / (done / fs));
   if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));
   std::fprintf(stderr, "cpu per second of IQ: combine %.0f ms, demod %.0f ms, decode %.0f ms\n",
                t_combine / (done / fs) * 1e3, t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3);

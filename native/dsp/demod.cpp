@@ -2,12 +2,13 @@
 // Block-wise and branch-free so the compiler vectorises it (the spike's per-sample loop used a whole
 // phone core at 40 MS/s). Per chunk of <= kTab samples: DC removal (block mean, smoothed), mix by a
 // precomputed rotation table, halfband /2 over a work array with 22 samples of history, the channel filter while
-// the sync is noisy (channel_filter.h, fpvDROID's), discriminator.
+// the sync is noisy (channel_filter.h, fpvDROID's), discriminator, click repair if asked for (click_repair.h).
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 #include "channel_filter.h"
+#include "click_repair.h"
 #include "vec.h"
 #include "video.h"
 
@@ -146,6 +147,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       _prev = cf(yr[ny - 1], yi[ny - 1]);
       if (centre != 0)
         for (int j = 0; j < ny; j++) d[j] += centre;
+      if (_click) _click->run(d, yr, yi, ny);
     }
     xs += m;
     n -= m;

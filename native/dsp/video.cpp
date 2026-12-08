@@ -13,6 +13,7 @@
 #include "biquad.h"
 #include "burst_lock.h"
 #include "channel_filter.h"
+#include "click_repair.h"
 #include "deinterlace.h"
 #include "field_rhythm.h"
 #include "filter_colour.h"
@@ -924,10 +925,12 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in, o.filter);
+  if (o.click_repair) _click = new ClickRepair(_fs_out);
   set_shift(shift_hz);
 }
 
 FrontEnd::~FrontEnd() {
+  delete _click;
   delete _chan;
   delete _dec;
 }
@@ -938,6 +941,7 @@ DecoderStats FrontEnd::stats() const {
     s.filter_mhz = _chan->width();
     s.filter_changes = _chan->changes();
   }
+  if (_click) s.clicks = _click->clicks(), s.dips = _click->dips();
   return s;
 }
 

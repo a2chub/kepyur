@@ -77,6 +77,8 @@ struct DecoderStats {
   float sync_snr = 0, depth_ref = 0;
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
+  // Click repair (DecoderOpts::click_repair): whole turns of phase taken out, and envelope dips evened out
+  uint64_t clicks = 0, dips = 0;
 };
 
 struct DecoderOpts {
@@ -123,6 +125,9 @@ struct DecoderOpts {
   // What the channel filter goes by: its thresholds and widths (channel_filter.h). The defaults are the filter as
   // shipped; anything else is the bench's (kp_replay --filter-*).
   ChannelFilterTuning filter;
+  // Clicks of a weak FM signal taken out of the discriminator's output before the decoder has it (click_repair.h):
+  // fewer sparkles. Holds the picture back by ClickRepair::kDelay samples (1 us). Off: nothing is touched.
+  bool click_repair = false;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
@@ -170,9 +175,11 @@ struct PictureOpts {
 constexpr int kStripRows = 32;
 
 class Decoder;
+class ChannelFilter;
+class ClickRepair;
 
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
-// noisy] -> FM discriminator -> Decoder.
+// noisy] -> FM discriminator -> [click repair] -> Decoder.
 class FrontEnd {
 public:
   FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {});
@@ -208,6 +215,7 @@ private:
   void tune(double hz);
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
+  ClickRepair *_click = nullptr;   // the click repair (click_repair.h); null: none (DecoderOpts::click_repair)
 };
 
 }  // namespace kp

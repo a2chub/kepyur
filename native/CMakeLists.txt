@@ -68,6 +68,10 @@ if(NOT ANDROID)
   target_link_libraries(kp_combine_test PRIVATE kepyur_dsp)
   target_compile_options(kp_combine_test PRIVATE -O2 -Wall -Wextra -UNDEBUG)
   add_test(NAME combine COMMAND kp_combine_test)
+  add_executable(kp_click_repair_test tests/click_repair_test.cpp)
+  target_link_libraries(kp_click_repair_test PRIVATE kepyur_dsp)
+  target_compile_options(kp_click_repair_test PRIVATE -O2 -Wall -Wextra -UNDEBUG)
+  add_test(NAME click_repair COMMAND kp_click_repair_test)
   # the analog decoder's strips, on a recording from rec/ (not in the repository): only where it is
   if(EXISTS "${KEPYUR_ROOT}/rec/rec-164411.cs16")
     add_executable(kp_strips_test tests/strips_test.cpp)
@@ -173,7 +177,7 @@ if(NOT ANDROID)
     add_test(NAME sim COMMAND ${PY} ${T}/check_sim.py ${CMAKE_BINARY_DIR}/kp_sim)
     list(APPEND HDZ_TESTS sim)
   endif()
-  set_tests_properties(combine radio_unit ${HDZ_TESTS} PROPERTIES LABELS kp
+  set_tests_properties(combine click_repair radio_unit ${HDZ_TESTS} PROPERTIES LABELS kp
     ENVIRONMENT "KEPYUR_HDZ_SPIKE=${KEPYUR_HDZ_SPIKE};KEPYUR_REC=${KEPYUR_ROOT}/rec")
 endif()
 
