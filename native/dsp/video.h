@@ -124,6 +124,12 @@ struct PictureOpts {
   //       fringes, for less of the decoder's time (on a Pixel 8 Pro an eighth less on a clean signal, a
   //       fifth less on a weak one).
   bool comb : 1 = false;
+  // The comb filter for colour only (instead of comb; as the FrontEnd was made, like it). The colour is the
+  // whole-line separator's, combed with the lines next to it, and the brightness the notch chain's, exactly as with
+  // the comb off (3 MHz low-pass and the notch): the comb's steadier colour with no rainbow on grey, without its
+  // wider and so noisier brightness. For a picture that a machine reads. Each line is drawn one line late (NTSC) or
+  // two (PAL), as with comb; the decoder's time is that of both paths together.
+  bool comb_chroma : 1 = false;
   // Smooth lines (DecoderOpts::fields). A field is every other line of the picture; shown with each line twice
   // it has stair-stepped edges, and the two fields sit half a line apart, so the picture shimmers up and down.
   // On: each field's lines go in their own place and the lines between are interpolated along edges (edge-based

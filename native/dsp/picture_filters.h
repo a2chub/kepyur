@@ -24,11 +24,14 @@ public:
   void set_std(const VideoStd &s);
   // The next cnt samples into the rings (R.w moves on by cnt), and the sync path's low-pass of each (1 MHz, ahead
   // of its 3-point median) into sync[0..cnt). raw: for the whole-line separator, the samples as they are into the
-  // rings.
+  // rings. beside (not with raw): the samples as they are into the rings' `raw` as well as through the chain
+  // (PictureOpts::comb_chroma: the separator makes the colour, the chain the brightness). The chain's own colour,
+  // which nothing reads then, is made all the same: compiled without it the chain's brightness came out other in
+  // the last bit of a pixel in a field (fast-math), and it is to be the picture's brightness with the comb off.
   // kepyur: the sync path's filter rides in the picture filters' spare lane. A filter that feeds back takes as long
   // a sample as its feedback does, however little else is done: on its own it cost as much as the other six
   // together.
-  void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw);
+  void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool beside = false);
   // The burst of the line that began at ls, out of the colour ring: chroma over the burst window (NTSC 5.3-7.8 us,
   // PAL 5.6-7.85 us after the hsync edge; the chroma filter delays it ~0.35 us). Nothing when it is not in the
   // rings.

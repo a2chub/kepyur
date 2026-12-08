@@ -129,7 +129,7 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
 
 }  // namespace
 
-void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw) {
+void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool beside) {
   if (raw) {
     Biquad ls = _lp_sync;
     for (size_t k = 0; k < cnt; k++) sync[k] = ls.run(d[k]);
@@ -146,6 +146,7 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
   st.b.load(1, _cl_r2);
   st.b.load(2, _cl_i2);
   st.b.load(3, _lp_sync);
+  if (beside) R.put_raw_beside(d, cnt);
   const bool col = _colour;
   const size_t mask = R.mask;
   NotchIn in{};

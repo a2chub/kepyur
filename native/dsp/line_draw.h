@@ -44,8 +44,16 @@ public:
   // whose samples are not in the rings (past the stream's end, or too far back) are black. With the channel
   // filter in the colour is sized for the brightness it lies on as well, FilterColour::kStretch pixels at a time.
   void draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p);
+  // The line's brightness as draw() has it, with a colour made elsewhere (PictureOpts::comb_chroma: the whole-line
+  // separator's): pixel x has U = k u[x], V = k v[x] in black-to-white units (u, v: `width` of them, readable four
+  // at a time up to the row's end). u null: grey.
+  void draw_with(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, const float *u,
+                 const float *v, float k);
 
 private:
+  // The pixels of a line's row whose samples are in the rings, [x0, x1) (base: the picture's start); the others are
+  // made black.
+  void in_rings(uint32_t *row, const SampleRings &R, double base, int &x0, int &x1) const;
   // pixels [x0, x1) of the row, from the samples at base (the picture's start) on. sized: behind the channel
   // filter, what the colour of every four pixels is multiplied by on top of k_uv (size_by_brightness); null:
   // nothing

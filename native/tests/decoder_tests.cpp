@@ -776,6 +776,32 @@ static void a_third_of_the_burst_keeps_the_colour() {
   }
 }
 
+// The comb filter for colour only (PictureOpts::comb_chroma): the brightness is the notch chain's, so a picture
+// without colour is the same picture to the last bit as with the comb off (drawn a line later); and flat colours
+// come out as sent, as the comb filter's do.
+static void comb_for_colour_only_keeps_the_brightness() {
+  constexpr PictureOpts kCombChroma{.comb_chroma = true};
+  for (const Tv *tv : kBothTv) {
+    const Signal grey = moving_stripes(tv == &kPalTv ? 0.31 : 0.3, *tv);
+    const std::vector<Picture> plain = frames_of(grey, PictureOpts{}), both = frames_of(grey, kCombChroma);
+    const bool same = plain.size() >= 8 && same_pictures(plain, both);
+    CHECK(same);
+    const Watched w = watched(bars(*tv).s, kCombChroma);
+    CHECK(w.st.colour && w.st.losses == 0 && !w.pics.empty());
+    double off = 0, ripple = 0;
+    for (int bar = 0; bar < 5 && !w.pics.empty(); bar++) {
+      const BarDrawn d = bar_drawn(w.pics.back(), *tv, bar);
+      off = std::max(off, d.off);
+      ripple = std::max(ripple, static_cast<double>(d.m.ripple));
+    }
+    const bool ok = off < 2 && ripple < 2;
+    CHECK(ok);
+    if (shown(same && ok))
+      std::fprintf(stderr, "  %s, comb for colour only: %zu grey pictures %s, the bars at most %.1f off the colours sent "
+                   "(ripple %.1f)\n", tv->std.name, both.size(), same ? "the same" : "NOT the same", off, ripple);
+  }
+}
+
 // (fpvDROID's the_comb_comes_and_goes_while_decoding is not here: kepyur's decoder takes the comb filter as it is
 // made, the Radio at the next watch, so that its filters can run a piece ahead of the pulse tracking.)
 
@@ -801,6 +827,7 @@ int main() {
   stripes_at_the_subcarrier_stay_brightness();
   flat_colours_come_out_as_sent();
   a_third_of_the_burst_keeps_the_colour();
+  comb_for_colour_only_keeps_the_brightness();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

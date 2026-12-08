@@ -77,6 +77,16 @@ public:
   // that far before it and with the one that ended last, each if it is in colour as that line is and that many rows
   // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last.
   bool draw(uint32_t *row);
+  // ... or only that line's colour (PictureOpts::comb_chroma: its brightness is drawn by the notch chain's
+  // LineDrawer), combed, calmed and sized as draw() has it. on: the line is in colour; then pixel x of the picture has
+  // U = k u[x], V = k v[x] in black-to-white units (u and v can be read four at a time up to the row's end). False,
+  // and nothing given: as draw().
+  struct RowColour {
+    bool on = false;
+    const float *u = nullptr, *v = nullptr;
+    float k = 0;
+  };
+  bool colour(RowColour &c);
 
   // From where the brightness is rolled off (MHz; 0: not at all) for a signal whose sync reads this clean. An FM
   // signal's noise is mostly in the fine detail, so the noisier the signal the less of that is kept: as much as did
@@ -137,7 +147,9 @@ private:
   // take()'s passes
   void onto_grid(Line &l, double base, int64_t first);
   Burst burst_of(const Line &l) const;
-  // draw()'s passes
+  // draw()'s passes. advance: the line to draw (null: none, see draw), with its colour in _u and _v and its
+  // brightness in _y if it is in colour.
+  const Line *advance();
   void grey(uint32_t *row, const Line &l);
   void separate(const Line *up, const Line &mid, const Line *dn);
   void mean_with_above(bool there);

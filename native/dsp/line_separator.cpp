@@ -274,19 +274,31 @@ void LineSeparator::refer(const LineColour &c) {
 }
 
 bool LineSeparator::draw(uint32_t *row) {
+  const Line *mid = advance();
+  if (!mid) return false;
+  if (!mid->have) std::fill(row, row + _w, 0xff000000u);
+  else if (!mid->col) grey(row, *mid);
+  else paint(row, rolled_off(), mid->k_uv);
+  return true;
+}
+
+bool LineSeparator::colour(RowColour &c) {
+  const Line *mid = advance();
+  if (!mid) return false;
+  c = RowColour{mid->have && mid->col, _u.data() + kPre, _v.data() + kPre, -mid->k_uv};
+  return true;
+}
+
+const LineSeparator::Line *LineSeparator::advance() {
   const Line &cur = back(0), &mid = back(_lag), &up = back(2 * _lag);
-  if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
+  if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return nullptr;
   // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
   // colour if its colour was calm too)
   const bool calm = mid.col && mid.calm.share > 0;
   const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
   const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
   _drawn = {mid.at.field, mid.at.k, mid.col, calm};
-  if (!mid.have) {
-    std::fill(row, row + _w, 0xff000000u);
-  } else if (!mid.col) {
-    grey(row, mid);
-  } else {
+  if (mid.have && mid.col) {
     // A line to comb with: in colour as this one is, in row k of its field, on the same side of any jump in the
     // stream. (One whose own burst was off still counts: the reference is the lock's, smoothed over lines.)
     const auto beside = [&](const Line &x, int64_t k) {
@@ -296,9 +308,8 @@ bool LineSeparator::draw(uint32_t *row) {
     if (_pal) mean_with_above(above_col);
     if (calm) calm_colour(mid, runs_on);
     if (_filter.on()) size_by_brightness(mid);
-    paint(row, rolled_off(), mid.k_uv);
   }
-  return true;
+  return &mid;
 }
 
 // A line without colour: through 3 MHz, grey.

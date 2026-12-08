@@ -43,8 +43,10 @@ public:
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour),
-        comb(picture.load(std::memory_order_relaxed).comb), burst(o.hold), filt(fs, o.colour),
+        comb_chroma(picture.load(std::memory_order_relaxed).comb_chroma),
+        comb(picture.load(std::memory_order_relaxed).comb && !comb_chroma), burst(o.hold), filt(fs, o.colour),
         hold(fs, o.coast ? o.coast_s : 0) {
+    if (comb_chroma) R.keep_raw();
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
@@ -106,7 +108,7 @@ public:
     while (cnt > 0) {
       const size_t pn = std::min(cnt, kPiece);
       lp[0] = med_b, lp[1] = med_a;
-      filt.run(R, d, pn, lp + 2, comb);
+      filt.run(R, d, pn, lp + 2, comb, comb_chroma);
       // (the middle one of three, by value: through std::min and max on the array itself the compilers made
       // branches of it, taken by the noise, and it cost more than the filters)
       for (size_t k = 0; k < pn; k++) {
@@ -156,7 +158,18 @@ private:
   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
   // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
   LineSeparator sep;
+  // The comb filter for colour only (PictureOpts::comb_chroma as the decoder was made; then not comb): the samples
+  // go through the notch chain and, as they are, into the rings beside it; a line's colour is the separator's and
+  // its brightness LineDrawer's, drawn when the separator has the line below it.
+  const bool comb_chroma;
   const bool comb;            // the lines go through it (PictureOpts::comb as the decoder was made)
+  // ... the lines that wait for their colour, as they were when they ended (row k in slot k % kWait)
+  struct Waiting {
+    LineInfo l;
+    DrawParams p;
+  };
+  static constexpr int kWait = 4;
+  Waiting waiting[kWait];
   uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
   float med_a = 0, med_b = 0;  // the sync path: a 1 MHz low-pass (filt), then a 3-point median: its last two inputs
@@ -519,6 +532,7 @@ private:
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
     if (comb) comb_line(l, picture, locked);
+    else if (comb_chroma) comb_chroma_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
 
@@ -540,6 +554,26 @@ private:
     else sep.pass(at);
     const int64_t above = l.k - sep.lag();
     if (in_picture(above) && sep.draw(field_row(above))) row_drawn(above);
+  }
+
+  // ... the comb filter for colour only: the line to the separator as in comb_line, which makes the colour of the
+  // line above; that line's brightness is the notch chain's out of the rings, against the levels it ended with, as
+  // notch_line would have drawn it then.
+  void comb_chroma_line(const LineInfo &l, bool picture, bool locked) {
+    const LineSeparator::Place at{l.field, l.k, stream_epoch};
+    if (picture) {
+      const LevelPair lv = drawn_against(l);
+      sep.refer(colour(sep.take(R, l.ls, at, levels.sign, lv), locked));
+      waiting[l.k % kWait] = {l, DrawParams{levels.sign, lv.tip, lv.blank, 0}};
+    } else {
+      sep.pass(at);
+    }
+    const int64_t above = l.k - sep.lag();
+    LineSeparator::RowColour c;
+    if (!in_picture(above) || !sep.colour(c)) return;
+    const Waiting &w = waiting[above % kWait];  // (the separator kept it: it is the line that ended lag() lines ago)
+    drawer.draw_with(field_row(above), R, w.l, w.p, c.on ? c.u : nullptr, c.v, c.k);
+    row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in

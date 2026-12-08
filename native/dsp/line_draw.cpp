@@ -232,10 +232,8 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
   // [x0, x1): the pixels whose samples are in the rings (a pixel's first sample only grows with x). The others,
   // a run at either end of the line, are black.
   const double base = l.ls + _a0;
-  const auto first = [&](int x) { return static_cast<int64_t>(base + _px_off[x]); };
-  int x0 = 0, x1 = _w;
-  while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
-  while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
+  int x0, x1;
+  in_rings(row, R, base, x0, x1);
   const float *sized = c.on && _filter.on() && x1 > x0 ? size_by_brightness(R, base, x0, x1, p) : nullptr;
   if (c.on && c.calm.share > 0) {
     // (the first such line of a field, or after others, has no lines above it to go by)
@@ -247,6 +245,43 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
     draw_colour(row, R, base, yscale, rot, k_uv, sized, c.v_switched, x0, x1, p);
   } else {
     draw_grey(row, R, base, yscale, x0, x1, p);
+  }
+}
+
+void LineDrawer::in_rings(uint32_t *row, const SampleRings &R, double base, int &x0, int &x1) const {
+  const auto first = [&](int x) { return static_cast<int64_t>(base + _px_off[x]); };
+  x0 = 0, x1 = _w;
+  while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
+  while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
+}
+
+void LineDrawer::draw_with(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, const float *u,
+                           const float *v, float k) {
+  const float white = p.blank + 2.5f * (p.blank - p.tip);
+  const float yscale = 1.f / (white - p.blank);
+  const double base = l.ls + _a0;
+  int x0, x1;
+  in_rings(row, R, base, x0, x1);
+  if (!u) return draw_grey(row, R, base, yscale, x0, x1, p);
+  const double *xo = _px_off.data();
+  const float *lr = R.luma.data();
+  const size_t mask = R.mask;
+  const float sg = p.sign, sb = p.sign * p.blank;
+  // (as draw_grey; the last four may reach past x1: the first cnt are stored)
+  for (int x = x0; x < x1; x += 4) {
+    const int cnt = std::min(4, x1 - x);
+    v4f a, b, f, cu, cv;
+    for (int q = 0; q < 4; q++) {
+      const double at = base + xo[x + q];
+      const int64_t i0 = static_cast<int64_t>(at);
+      f[q] = static_cast<float>(at - i0);
+      a[q] = lr[i0 & mask];
+      b[q] = lr[(i0 + 1) & mask];
+    }
+    std::memcpy(&cu, u + x, sizeof cu);
+    std::memcpy(&cv, v + x, sizeof cv);
+    const v4u px = yuv_px(sg * (a + (b - a) * f - sb) * yscale, cu * k, cv * k);
+    store_lanes(row + x, px, cnt);
   }
 }
 

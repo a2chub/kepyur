@@ -39,17 +39,25 @@ struct SampleRings {
   // brightness and colour still together, and nothing in `chroma`.
   std::vector<float> luma;
   std::vector<std::complex<float>> chroma;
+  // With the comb filter for colour only (PictureOpts::comb_chroma; keep_raw): the discriminator's output as it is,
+  // beside the notch chain's brightness in `luma`. Empty otherwise.
+  std::vector<float> raw;
 
   SampleRings() : luma(kSize, 0), chroma(kSize) {}
+  void keep_raw() { raw.assign(kSize, 0.f); }
 
   // The next cnt samples as they are; w moves on by cnt.
   void put_raw(const float *d, size_t cnt) {
     ring_put(luma.data(), mask, w, d, cnt);
     w += cnt;
   }
-  // cnt samples of `luma` from sample `from` on, in one piece.
+  // The next cnt samples as they are beside what the notch chain is about to make of them (keep_raw): w stays, the
+  // chain moves it on (PictureFilters::run).
+  void put_raw_beside(const float *d, size_t cnt) { ring_put(raw.data(), mask, w, d, cnt); }
+  // cnt samples of the discriminator's output as it is from sample `from` on, in one piece: out of `luma` (put_raw),
+  // or out of `raw` where that is kept beside it.
   void read(int64_t from, float *dst, size_t cnt) const {
-    ring_get(luma.data(), mask, static_cast<uint64_t>(from), dst, cnt);
+    ring_get((raw.empty() ? luma : raw).data(), mask, static_cast<uint64_t>(from), dst, cnt);
   }
 
   // Sample i has been written.
