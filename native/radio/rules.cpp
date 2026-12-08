@@ -56,15 +56,26 @@ bool FaultWindow::unstable(int64_t now_ms) const {
   return t_.size() >= 3 && now_ms - t_.front() <= 5000;
 }
 
-double GainControl::update(double rms) {
+double GainControl::update(double rms, bool clipped) {
   if (skip_) {
     skip_ = false;
     return gain_;
   }
-  if (rms >= kLow && rms <= kHigh) return gain_;
-  const double want = 20 * std::log10(kTarget / std::max(rms, 1e-3));
-  const double g = std::clamp(gain_ + std::round(std::clamp(want, -kDown, kUp)), 0.0, max_);
+  const bool hot = law_.clip_down > 0 && clipped;
+  if (!hot && rms >= law_.low && rms <= law_.high) {
+    low_n_ = high_n_ = 0;
+    return gain_;
+  }
+  const bool low = !hot && rms < law_.low;
+  low_n_ = low ? low_n_ + 1 : 0;
+  high_n_ = low ? 0 : high_n_ + 1;
+  if (!hot && (low ? low_n_ < law_.up_hold : high_n_ < law_.down_hold)) return gain_;
+  low_n_ = high_n_ = 0;
+  const double want = 20 * std::log10(law_.target / std::max(rms, 1e-3));
+  const double step = hot ? -law_.clip_down : std::round(std::clamp(want, -law_.down, law_.up));
+  const double g = std::clamp(gain_ + step, 0.0, max_);
   skip_ = g != gain_;
+  changes_ += skip_;
   return gain_ = g;
 }
 

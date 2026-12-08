@@ -92,8 +92,10 @@ public:
 #endif
   // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog the chip's AGC,
   // HDZero following the signal level from kGainStart (rules.h GainControl; the chip's AGC steps upset its
-  // equaliser). 0 .. 49: fixed, dB, both systems. < 0: the chip's AGC for both (debug).
-  static constexpr double kGainAuto = 999, kGainStart = 12;
+  // equaliser). 0 .. 49: fixed, dB, both systems. < 0: the chip's AGC for both (debug). kGainFollow: as
+  // kGainAuto, but an analog watch too follows the signal level from kGainStart instead of leaving it to the
+  // chip's AGC (rules.h kAnalogGain; a scan's analog steps stay with the chip's AGC).
+  static constexpr double kGainAuto = 999, kGainFollow = 2 * kGainAuto, kGainStart = 12;
   void set_gain(double db);
   // Sweep lo..hi (Hz) in steps of 20 MHz again and again, decoding nothing: after each step one line on stderr,
   // {"survey":{"sweep","step","steps","centre_hz","fs","gain_db","seconds","peak","db":[1024]}}: the power
@@ -229,6 +231,10 @@ private:
   uint64_t _survey_sweep = 0;  // DSP thread
   bool _survey_now = false;    // DSP thread: this plan is a survey's
   double _gain_now = -1, _gain_max = 0;  // status: the gain in use (-1: the chip's AGC); the receiver's range
+  double _level_rms = 0;              // status: the level of the last stretch (rms, 12-bit ADC units)
+  double _level_a = 0, _level_b = 0;  // each antenna's (two antennas; _level_rms is the larger)
+  double _level_clip = 0;             // analog: the share of its samples at the ADC's limit (the worse antenna's)
+  unsigned _gain_changes = 0;         // analog: times the follower has moved the gain in this watch
   Diversity _div_req = Diversity::One;  // set_diversity
   int _paths = 1;                       // what the adapter has
   std::atomic<int> _ants{1};            // antennas the watch listens to (DSP thread writes)
@@ -275,6 +281,7 @@ private:
   uint64_t _epoch_seen = ~0ull;
   uint32_t _gen_seen = ~0u;  // the stream the watch last had a bank of (~0: none, a reopen sets it so)
   GainControl _agc;          // HDZero's gain follower (here: tune() reads it)
+  GainControl _again;        // analog's (set_gain(kGainFollow))
   // scan
   std::vector<ScanStep> _plan;
   size_t _step = 0;
@@ -308,6 +315,17 @@ private:
   void on_frame(const Frame &f);
   bool watch_fault(double hz);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
+  // The level of the bank in _iq (and _iq_b), each antenna as it came; with set_gain(kGainFollow), the gain that
+  // follows it.
+  void level_analog(double fs);
+  struct LevelSum {
+    double i = 0, q = 0, p = 0;  // sums of I, Q and I^2 + Q^2
+    size_t clipped = 0;
+    void add(const std::vector<cf> &iq);
+    double rms(size_t n) const;  // with the DC out
+  };
+  LevelSum _lva, _lvb;
+  size_t _lv_n = 0;  // samples summed so far (each antenna)
   void read_centre_analog(const std::vector<float> &db, double fs, double shift_hz);
   void spectrum_analog(const Bank &b, double shift);
   void scan_analog(Bank &b);
@@ -410,8 +428,6 @@ private:
   // latency: when the bank a block came from arrived, was taken by the DSP thread, and when what was made of it
   // was queued for the front end, the equalizer, the decode thread
   using Stamps = std::array<Clock::time_point, 5>;
-  double _level_rms = 0;              // status: the level of the last stretch
-  double _level_a = 0, _level_b = 0;  // each antenna's (two antennas; _level_rms is the larger)
   // front-end thread: 27 or 17 MS/s blocks from the DSP thread's resampler, one per bank
   struct FBlock {
     std::vector<std::complex<float>> y, y_b;  // y_b: antenna B, the same length (empty with one antenna)

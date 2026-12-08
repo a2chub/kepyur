@@ -25,6 +25,8 @@ constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat 
 constexpr double kCentreReach = 3e6, kCentreStep = 150e3;
 constexpr int64_t kCentreEveryMs = 2500;
 constexpr int kSpecFrames = 16;       // KP_SPECTRUM: FFT frames averaged into one spectrum
+constexpr double kLevelSpan = 0.05;   // s of samples per level reading: the gain follower's stretch (3 fields)
+constexpr size_t kLevelEvery = 16;    // ... of which every 16th sample is looked at
 bool locked(const DecoderStats &s);
 }  // namespace
 
@@ -47,6 +49,8 @@ int Radio::begin_watch_analog() {
   _snr_db = -1;
   _actr_adj = 0, _actr_read = false, _actr_t = 0;  // (DSP-thread state)
   _ctr_was_auto = _ctr_auto;
+  _lva = _lvb = {}, _lv_n = 0;
+  _level_rms = _level_a = _level_b = _level_clip = 0, _gain_changes = 0;
   _vstats = {}, _fps = 0;  // the last channel's lock until the new decoder's first second: not this one's
   return _fallback && _watch_rate == 1 ? 2 : _watch_rate;
 }
@@ -158,6 +162,50 @@ void Radio::spectrum_analog(const Bank &b, double shift) {
   std::fputs(o.c_str(), stderr);
 }
 
+void Radio::LevelSum::add(const std::vector<cf> &iq) {
+  for (size_t k = 0; k < iq.size(); k += kLevelEvery) {
+    const double a = iq[k].real(), b = iq[k].imag();
+    i += a, q += b, p += a * a + b * b;
+    clipped += std::fabs(a) >= kClipSample || std::fabs(b) >= kClipSample;
+  }
+}
+
+// The DC is not the signal's: with no carrier at all this adapter reads rms 14 (A) and 27 (B) at any gain, all
+// but 3 of it DC (MEASURED 2026-12-08), which would hide a weak carrier from the follower.
+double Radio::LevelSum::rms(size_t n) const {
+  return n ? std::sqrt(std::max(0.0, p / n - (i / n) * (i / n) - (q / n) * (q / n))) : 0;
+}
+
+// Two antennas share the gain: it follows the stronger one, or that one would be pushed into the ADC's limit.
+// A gain change needs no word to the decoder: its levels are frequencies (sync_levels.h), which the gain does
+// not move.
+void Radio::level_analog(double fs) {
+  _lva.add(_iq);
+  if (_combiner) _lvb.add(_iq_b);
+  _lv_n += (_iq.size() + kLevelEvery - 1) / kLevelEvery;
+  if (_lv_n < static_cast<size_t>(kLevelSpan * fs / kLevelEvery)) return;
+  const double rms_a = _lva.rms(_lv_n), rms_b = _lvb.rms(_lv_n), rms = std::max(rms_a, rms_b);
+  const double clip = static_cast<double>(std::max(_lva.clipped, _lvb.clipped)) / _lv_n;
+  _lva = _lvb = {}, _lv_n = 0;
+  bool follow;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    _level_rms = rms, _level_a = rms_a, _level_b = rms_b, _level_clip = clip;
+    follow = _gain_db >= kGainFollow && _gain_max > 0;
+  }
+  if (!follow) return;
+  const double before = _again.gain(), g = _again.update(rms, clip > kClipShare || rms >= kClipRms);
+  if (g == before) return;
+  // the gain alone: the stream applies it while it runs, some banks later (as HDZero's watch does: gain_bank)
+  wsdr::RxSettings s = _rx->settings();
+  s.gain_db = g;
+  _rx->set(s);
+  KP_LOGD("gain: level %.0f (a %.0f b %.0f, %.1f%% clipped), %.0f -> %.0f dB", rms, rms_a, rms_b, clip * 100, before, g);
+  std::lock_guard<std::mutex> l(_m);
+  _gain_now = g;
+  _gain_changes = _again.changes();
+}
+
 void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz) {
   if (!_snr_psd) {
     if (now_ms() - _snr_t_ms < kSnrEveryMs) return;
@@ -239,6 +287,7 @@ void Radio::watch_analog(Bank &b) {
     if (_rec_b) write(_iq_b, _rec_b);
     record_wrote(ns);
   }
+  level_analog(b.fs);  // (before the combiner: it puts its sum where antenna A's samples were)
   if (_combiner) {
     _combiner->process(_iq.data(), _iq_b.data(), _iq.size());
     if (_ant_active >= 0) _ant_active = _combiner->selected();
@@ -449,7 +498,7 @@ void Radio::tick_analog() {
 void Radio::log_status_analog() {
   KP_LOGI("status: watch %.1f MHz, antennas %d (a %.0f b %.0f dB), cpu demod %.0f%% decode %.0f%%, dropped usb "
           "%llu decode %llu, restarts %llu, late banks %llu, missing packets %llu, "
-          "reopens %llu, gain retries %u, %s %s%s lock %.2f fps %.0f, acq %llu lost %llu rephase %llu, holds %llu, fields "
+          "reopens %llu, gain retries %u, gain %.0f dB (%u changes) level %.0f (a %.0f b %.0f, %.1f%% clipped), %s %s%s lock %.2f fps %.0f, acq %llu lost %llu rephase %llu, holds %llu, fields "
           "coasted %llu, sync snr %.0f, filter %.0f MHz (%llu changes), cpu time: demod %.0f%% "
           "decode %.0f%%, usb gaps 2/5/8 ms: %llu/%llu/%llu, latency usb queue %.1f demod %.1f decode queue %.1f "
           "decode %.1f field %.1f display %.1f screen %.1f = %.1f ms", _watch_hz / 1e6, _ants.load(), _ant_snr[0],
@@ -457,7 +506,7 @@ void Radio::log_status_analog() {
           (unsigned long long)_dropped.load(), (unsigned long long)_ddropped.load(),
           (unsigned long long)(_rx ? _rx->status().restarts : 0), (unsigned long long)(_rx ? _rx->status().late_banks : 0),
           (unsigned long long)(_rx ? _rx->status().missing_packets : 0),
-          (unsigned long long)_reopens.load(), _rx ? _rx->status().gain_retries : 0u, _vstats.std_name, _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
+          (unsigned long long)_reopens.load(), _rx ? _rx->status().gain_retries : 0u, _gain_now, _gain_changes, _level_rms, _level_a, _level_b, _level_clip * 100, _vstats.std_name, _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
           (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
           (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.holds,
           (unsigned long long)_vstats.fields_coasted, _vstats.sync_snr, _vstats.filter_mhz,
@@ -489,6 +538,9 @@ void Radio::status_analog(std::ostream &o) {
   o << ",\"decode_load\":" << _dload << ",\"std_force\":\"" << stds[std::clamp(_std_force.load(), 0, 2)] << "\"";
   if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
   if (watching && _snr_db >= 0) o << ",\"snr_db\":" << _snr_db;
+  if (watching)
+    o << ",\"level\":" << _level_rms << ",\"level_ant\":[" << _level_a << "," << _level_b << "],\"level_clipped\":"
+      << _level_clip << ",\"gain_changes\":" << _gain_changes;
   if (watching && _lat[4] > 0) {
     o << ",\"latency\":{\"usb_q\":" << _lat[0] << ",\"demod\":" << _lat[1] << ",\"decode_q\":" << _lat[2]
       << ",\"decode\":" << _lat[3] << ",\"field\":" << _lat[4] << ",\"display\":" << _display_ms.load();

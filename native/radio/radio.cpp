@@ -241,8 +241,10 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
   s.wide = true;
   {
     std::lock_guard<std::mutex> l(_m);
-    s.agc = _gain_db < 0 || (_gain_db >= kGainAuto && kind == Kind::Analog);
-    if (!s.agc) s.gain_db = _gain_db >= kGainAuto ? _agc.gain() : _gain_db;
+    // (an analog scan step or survey, or a receiver without a gain range: the chip's AGC also when following)
+    const bool follow = _gain_db >= kGainFollow && _mode == Mode::Watch && _gain_max > 0;
+    s.agc = _gain_db < 0 || (_gain_db >= kGainAuto && kind == Kind::Analog && !follow);
+    if (!s.agc) s.gain_db = _gain_db < kGainAuto ? _gain_db : kind == Kind::Analog ? _again.gain() : _agc.gain();
     _gain_now = s.agc ? -1 : s.gain_db;
   }
   _rx->set(s);
@@ -428,6 +430,7 @@ void Radio::dsp_loop() {
       _ant_active = -1;
       _gen_seen = ~0u;
       _agc = GainControl(kGainStart, _gain_max);
+      _again = GainControl(kGainStart, _gain_max, kAnalogGain);
       if (mode == Mode::Watch) {
         double hz;
         {
@@ -683,7 +686,8 @@ std::string Radio::status_json() {
     << ",\"decode_dropped\":" << _ddropped.load() << ",\"restarts\":" << rs.restarts
     << ",\"reopens\":" << _reopens.load() << ",\"usb_unstable\":" << (_faults.unstable(t) ? "true" : "false")
     << ",\"dsp_load\":" << _load << ",\"antennas\":" << _ants.load() << ",\"gain_db\":" << _gain_now
-    << ",\"gain_auto\":" << (_gain_db >= kGainAuto ? "true" : "false")
+    << ",\"gain_auto\":" << (_gain_db >= kGainAuto ? "true" : "false") << ",\"gain_mode\":\""
+    << (_gain_db >= kGainFollow ? "follow" : _gain_db >= kGainAuto ? "auto" : _gain_db < 0 ? "agc" : "fixed") << "\""
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
     << ",\"fallback\":" << (_fallback ? "true" : "false");
   if (const int act = _ant_active; _mode == Mode::Watch && act >= 0) o << ",\"ant_active\":" << act;

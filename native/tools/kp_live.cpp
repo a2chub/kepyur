@@ -13,7 +13,8 @@
 //                                           time (default 1: antenna A)
 //   ... --stop-after S                      end the scan after S seconds (watch what it found, else idle)
 //   ... --retune S MHZ                      after S seconds, watch MHZ instead (the same kind)
-//   ... --gain DB|auto                      fixed gain, or each system's own way (the default)
+//   ... --gain DB|auto|follow               fixed gain, each system's own way (the default: analog the chip's AGC,
+//                                           HDZero following the level), or analog following the level too
 //   ... --record SECONDS PREFIX             save the first SECONDS of the watch as PREFIX.cs16 + .json (two
 //                                           antennas: + PREFIX-b.cs16), then stop
 //   ... --strips [ROWS]                     the watched picture in strips as it is decoded (Radio::set_strips;
@@ -112,7 +113,10 @@ int main(int argc, char **argv) {
     }
 #endif
     else if (k == "--kind" && i + 1 < argc) kind = is_hdz(argv[++i]) ? Kind::Hdz : Kind::Analog;
-    else if (k == "--gain" && i + 1 < argc) gain = std::string(argv[++i]) == "auto" ? Radio::kGainAuto : std::atof(argv[i]);
+    else if (k == "--gain" && i + 1 < argc) {
+      const std::string v = argv[++i];
+      gain = v == "auto" ? Radio::kGainAuto : v == "follow" ? Radio::kGainFollow : std::atof(v.c_str());
+    }
     else if (k == "--watch" && i + 1 < argc) { mode = "watch"; mhz = std::atof(argv[++i]); }
     else if (k == "--test" && i + 2 < argc) { mode = "test"; rate = std::atoi(argv[++i]); secs = std::atof(argv[++i]); }
     else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
@@ -150,7 +154,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --survey LO_MHZ HI_MHZ [--dwell MS] | --test RATE_SEL "
-                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--commands] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto|follow] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--commands] [-v]\n");
       return 2;
     }
   }
