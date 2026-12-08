@@ -19,6 +19,13 @@ constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
 constexpr int64_t kSnrEveryMs = 500;  // live SNR while watching (~2 % of a core at 20 MS/s)
 constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat (-3 dB at ~9.2 MHz)
+// The automatic centre: how far from the channel's frequency a hump may be and still be its VTX, how far a
+// reading must be from where the watch is before the decoder is moved (a discriminator does not mind less), and
+// how often the spectrum is read again while nothing is locked.
+constexpr double kCentreReach = 3e6, kCentreStep = 150e3;
+constexpr int64_t kCentreEveryMs = 2500;
+constexpr int kSpecFrames = 16;       // KP_SPECTRUM: FFT frames averaged into one spectrum
+bool locked(const DecoderStats &s);
 }  // namespace
 
 void Radio::reset_analog() {
@@ -38,6 +45,8 @@ int Radio::begin_watch_analog() {
   _watch_comb = _comb;  // a decoder rebuilt later in this watch (fallback, shift) keeps it
   for (auto &v : _lat) v = 0;
   _snr_db = -1;
+  _actr_adj = 0, _actr_read = false, _actr_t = 0;  // (DSP-thread state)
+  _ctr_was_auto = _ctr_auto;
   _vstats = {}, _fps = 0;  // the last channel's lock until the new decoder's first second: not this one's
   return _fallback && _watch_rate == 1 ? 2 : _watch_rate;
 }
@@ -92,7 +101,64 @@ bool Radio::watch_fault(double hz) {
   return true;
 }
 
-void Radio::measure_snr(const std::vector<cf> &iq, double fs) {
+// The automatic centre: the FM hump nearest the channel's frequency, from the spectrum the SNR is read from.
+// Read once at the start of a watch, and again every kCentreEveryMs while no picture is locked.
+void Radio::read_centre_analog(const std::vector<float> &db, double fs, double shift_hz) {
+  if (!_ctr_auto) return;
+  const int64_t t = now_ms();
+  if (_actr_read) {
+    bool lk;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      lk = locked(_vstats);
+    }
+    if (lk || t - _actr_t < kCentreEveryMs) return;
+  }
+  _actr_read = true;
+  _actr_t = t;
+  const Hump *best = nullptr;
+  const std::vector<Hump> humps = find_humps(db, fs, fs / 2);
+  for (const Hump &h : humps) {
+    const double off = std::fabs(h.offset_hz - shift_hz);
+    if (off <= kCentreReach && (!best || off < std::fabs(best->offset_hz - shift_hz))) best = &h;
+  }
+  if (!best) {
+    KP_LOGI("radio: centre: no FM hump within %.0f MHz of the channel, staying on it", kCentreReach / 1e6);
+    return;
+  }
+  const double adj = std::round((best->offset_hz - shift_hz) / 10e3) * 10e3;
+  if (std::fabs(adj - _actr_adj) < kCentreStep) return;
+  KP_LOGI("radio: centre: hump %.1f MHz wide, its middle %+.0f kHz of the channel, watching there",
+          best->width_hz / 1e6, adj / 1e3);
+  _actr_adj = adj;  // the next bank makes the decoder again
+}
+
+// KP_SPECTRUM: the watched samples' spectrum, the line HDZero's watch prints (512 values across the rate, lowest
+// frequency first; start_hz: where the watch takes its carrier from).
+void Radio::spectrum_analog(const Bank &b, double shift) {
+  const int64_t t = now_ms();
+  if (!_aspec) {
+    if (t - _aspec_t < 100) return;
+    _aspec = std::make_unique<Psd>(1024);
+    _aspec_t = t;
+  }
+  _aspec->add(_iq.data(), _iq.size());
+  if (_aspec->frames() < kSpecFrames) return;
+  const std::vector<float> db = _aspec->db();
+  _aspec.reset();
+  std::string o = "{\"spectrum\":{\"centre_hz\":" + std::to_string(int64_t(b.centre_hz)) + ",\"fs\":" + std::to_string(int64_t(b.fs)) +
+                  ",\"start_hz\":" + std::to_string(int64_t(shift)) + ",\"db\":[";
+  char v[16];
+  for (size_t i = 0; i + 1 < db.size(); i += 2) {
+    const double p = (std::pow(10.0, db[i] / 10.0) + std::pow(10.0, db[i + 1] / 10.0)) / 2;
+    std::snprintf(v, sizeof v, i ? ",%.1f" : "%.1f", 10 * std::log10(p + 1e-20));
+    o += v;
+  }
+  o += "]}}\n";
+  std::fputs(o.c_str(), stderr);
+}
+
+void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz) {
   if (!_snr_psd) {
     if (now_ms() - _snr_t_ms < kSnrEveryMs) return;
     _snr_psd = std::make_unique<Psd>(1024);
@@ -102,9 +168,11 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs) {
   _snr_psd->add(iq.data(), iq.size());
   _snr_have += iq.size();
   if (_snr_have < _snr_need) return;
-  const float snr = carrier_snr(_snr_psd->db(), fs, std::min(kSnrSpan, 0.4 * fs));
+  const std::vector<float> db = _snr_psd->db();
+  const float snr = carrier_snr(db, fs, std::min(kSnrSpan, 0.4 * fs));
   _snr_psd.reset();
   _snr_t_ms = now_ms();
+  read_centre_analog(db, fs, shift_hz);
   std::lock_guard<std::mutex> l(_m);
   _snr_db = snr;
 }
@@ -120,11 +188,21 @@ void Radio::watch_analog(Bank &b) {
   }
   // ignore banks from before the retune (or the rate change of a fallback)
   if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
-  if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
-    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, DecoderOpts{},
+  // where the carrier is taken from (set_centre): the channel's frequency moved by what was read, or by what was
+  // asked for
+  const bool ctr_auto = _ctr_auto;
+  if (!ctr_auto) _actr_adj = _ctr_manual;
+  else if (!_ctr_was_auto) _actr_adj = 0, _actr_read = false;  // automatic again: read it afresh
+  _ctr_was_auto = ctr_auto;
+  _ctr_now = _actr_adj;
+  const double shift = b.shift_hz + _actr_adj;
+  const int std_force = _std_force;
+  if (!_fe || b.fs != _fe_fs || shift != _fe_shift || std_force != _fe_std) {
+    _fe = std::make_shared<FrontEnd>(b.fs, shift, [this](const Frame &f) { on_frame(f); }, DecoderOpts{.std_force = std_force},
                                      PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
     _fe_fs = b.fs;
-    _fe_shift = b.shift_hz;
+    _fe_shift = shift;
+    _fe_std = std_force;
     bool two, asked, best;
     {
       std::lock_guard<std::mutex> l(_m);
@@ -165,7 +243,9 @@ void Radio::watch_analog(Bank &b) {
     _combiner->process(_iq.data(), _iq_b.data(), _iq.size());
     if (_ant_active >= 0) _ant_active = _combiner->selected();
   }
-  measure_snr(_iq, b.fs);
+  measure_snr(_iq, b.fs, b.shift_hz);
+  if (_aspec_on < 0) _aspec_on = std::getenv("KP_SPECTRUM") != nullptr;
+  if (_aspec_on) spectrum_analog(b, shift);
   std::vector<float> d;
   {
     std::lock_guard<std::mutex> l(_dqm);
@@ -184,7 +264,8 @@ void Radio::watch_analog(Bank &b) {
     }
     const auto t_done = Clock::now();
     _dq.push_back(DBlock{_fe, std::move(d), std::chrono::duration<float, std::milli>(t_in - b.t).count(),
-                         std::chrono::duration<float, std::milli>(t_done - t_in).count(), t_done});
+                         std::chrono::duration<float, std::milli>(t_done - t_in).count(), t_done,
+                         std::chrono::duration<double>(b.t.time_since_epoch()).count()});
   }
   _dqcv.notify_one();
 }
@@ -215,7 +296,7 @@ void Radio::decode_analog_loop() {
     _lat_blk[2] = std::chrono::duration<float, std::milli>(ta - blk.t_done).count();
     _lat_t = ta;
     cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
-    cur->decode(blk.d);
+    cur->decode(blk.d, blk.t_end);  // (so each picture says when its lines were taken: Frame::times)
     busy += std::chrono::duration<double>(Clock::now() - ta).count();
     {
       std::lock_guard<std::mutex> l(_dqm);
@@ -388,7 +469,9 @@ void Radio::log_status_analog() {
 
 // A picture is coming: most lines find their hsync, or the signal is weak and the decoder holds its grid by the
 // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
-static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
+namespace {
+bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
+}  // namespace
 
 Radio::WatchNow Radio::now_analog() {
   WatchNow w;
@@ -402,7 +485,8 @@ Radio::WatchNow Radio::now_analog() {
 
 void Radio::status_analog(std::ostream &o) {
   const bool watching = _mode == Mode::Watch;
-  o << ",\"decode_load\":" << _dload;
+  static const char *stds[] = {"auto", "ntsc", "pal"};
+  o << ",\"decode_load\":" << _dload << ",\"std_force\":\"" << stds[std::clamp(_std_force.load(), 0, 2)] << "\"";
   if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
   if (watching && _snr_db >= 0) o << ",\"snr_db\":" << _snr_db;
   if (watching && _lat[4] > 0) {

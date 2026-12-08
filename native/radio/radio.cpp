@@ -701,6 +701,8 @@ std::string Radio::status_json() {
       << ",\"fps\":" << w.fps << ",\"bars\":" << w.bars << ",\"antennas\":" << _ants.load()
       << ",\"latency_ms\":" << w.latency_ms << ",\"load\":" << w.load
       << ",\"dropped\":" << drops() - _dropped_at_watch << ",\"usb\":\"" << usb << "\"}";
+    // where the watch takes its carrier from (set_centre): Hz from the channel's own frequency
+    o << ",\"centre\":{\"auto\":" << (_ctr_auto ? "true" : "false") << ",\"adj_hz\":" << _ctr_now.load() << "}";
   }
   // each system's own detail ("video" and what its pipeline measures), of the system watched last
 #if KP_HDZ

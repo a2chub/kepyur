@@ -76,6 +76,17 @@ public:
   // Debug, analog: the rate watch uses (2 = 20 MS/s, the default; 1 = 40 MS/s); takes effect on the next
   // watch(). Also clears a 20 MS/s fallback. HDZero sets its rate from the format.
   void set_watch_rate(int rate_sel);
+  // Where a watch takes its signal from in the samples. Automatic (the default): each system reads the band's
+  // middle and starts there (HDZero: centre.h; analog: the FM hump nearest the channel's frequency, at the start
+  // of a watch and again while no picture is locked). Not automatic: the channel's own frequency moved by
+  // offset_hz, and nothing is read. Takes effect within a bank, in a running watch too.
+  void set_centre(bool automatic, double offset_hz = 0) {
+    _ctr_manual = offset_hz;
+    _ctr_auto = automatic;
+  }
+  // Analog: the video standard. 0 (the default): found from the line period; 1: NTSC; 2: PAL. In a running
+  // watch too (its decoder is made again).
+  void set_video_std(int force) { _std_force = force; }
 #if KP_HDZ
   void set_hdz_format(hdz::Format format);
 #endif
@@ -244,6 +255,11 @@ private:
   std::thread _dsp;
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
+  std::atomic<bool> _ctr_auto{true};  // set_centre
+  std::atomic<double> _ctr_manual{0};
+  std::atomic<double> _ctr_now{0};    // Hz the watch in hand adds to its channel's frequency (status)
+  bool _ctr_was_auto = true;          // DSP thread: _ctr_auto as of the bank before
+  std::atomic<int> _std_force{0};     // set_video_std
   std::atomic<int> _hdz_rows{kHdzStripRows};  // set_hdz_strip_rows
   std::atomic<float> _display_ms{0};  // note_display
   std::atomic<float> _screen_ms{0};   // note_screen
@@ -287,7 +303,9 @@ private:
   void decode_analog_loop();
   void on_frame(const Frame &f);
   bool watch_fault(double hz);
-  void measure_snr(const std::vector<cf> &iq, double fs);
+  void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
+  void read_centre_analog(const std::vector<float> &db, double fs, double shift_hz);
+  void spectrum_analog(const Bank &b, double shift);
   void scan_analog(Bank &b);
   void scan_analog_done();
   void survey_step();
@@ -304,6 +322,7 @@ private:
     std::vector<float> d;
     float usb_q_ms, demod_ms;      // its bank's wait for the DSP thread, its time there
     Clock::time_point t_done;      // when the DSP thread queued it
+    double t_end;                  // when its bank arrived, s on the steady clock (FrontEnd::decode's t_end)
   };
   // latency (see note_display): the block being decoded (decode thread), sums over this second's frames
   // (decode thread), the last second's means (under _m): usb_q, demod, decode_q, decode, field
@@ -327,6 +346,16 @@ private:
   int64_t _snr_t_ms = 0;
   float _snr_db = -1;  // < 0: none yet (under _m)
   double _fe_fs = 0, _fe_shift = 0;
+  int _fe_std = 0;  // the decoder's DecoderOpts::std_force
+  // The automatic centre (set_centre). _actr_adj: Hz added to the bank's shift; _actr_read: this watch has
+  // read its spectrum once; _actr_t: when the last reading was, ms.
+  double _actr_adj = 0;
+  bool _actr_read = false;
+  int64_t _actr_t = 0;
+  // KP_SPECTRUM in the environment: ten spectra a second of the watched samples to stderr, as HDZero's.
+  std::unique_ptr<Psd> _aspec;
+  int64_t _aspec_t = 0;
+  int _aspec_on = -1;
   std::vector<cf> _iq, _iq_b;           // the bank in hand; antenna B's (two antennas)
   std::unique_ptr<Combiner> _combiner;  // two antennas: built with the decoder
   // scan

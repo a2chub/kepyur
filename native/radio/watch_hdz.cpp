@@ -231,7 +231,19 @@ void Radio::watch_hdz(Bank &b) {
   if (!_rs) {  // a new watch: measure where its carrier is before anything else
     _ctr_adj = 0, _ctr_t = 0, _ctr_try = 0;
     _ce = std::make_unique<hdz::CentreEstimate>(b.fs, 889.0 * p.msps * 1e6 / 1024);
+    _ctr_was_auto = true;
   }
+  // set_centre: not automatic, the carrier is taken where it was asked for and nothing is read
+  const bool ctr_auto = _ctr_auto;
+  if (!ctr_auto) {
+    _ctr_adj = _ctr_manual;
+    _ce.reset();
+  } else if (!_ctr_was_auto) {  // automatic again: read it afresh
+    _ctr_adj = 0, _ctr_t = 0, _ctr_try = 0;
+    _ce = std::make_unique<hdz::CentreEstimate>(b.fs, 889.0 * p.msps * 1e6 / 1024);
+  }
+  _ctr_was_auto = ctr_auto;
+  _ctr_now = _ctr_adj;
   const double shift = b.shift_hz + _ctr_adj;
   if (!_rs || shift != _rs_shift) {
     // the carrier sits at shift_hz (requested - hardware centre) in the samples, plus what was measured
@@ -283,7 +295,7 @@ void Radio::watch_hdz(Bank &b) {
   }
   // read the band's middle (centre.h) at the start of a watch, and again while nothing good is locked.
   if (!bad) _ctr_try = 0;
-  else if (!_ce && t_ms - _ctr_t > 2500) _ce = std::make_unique<hdz::CentreEstimate>(b.fs, 889.0 * p.msps * 1e6 / 1024);
+  else if (ctr_auto && !_ce && t_ms - _ctr_t > 2500) _ce = std::make_unique<hdz::CentreEstimate>(b.fs, 889.0 * p.msps * 1e6 / 1024);
   if (_ce) {
     _ce->push(_hiq.data(), _hiq.size() / 2);
     if (_ce->done()) {

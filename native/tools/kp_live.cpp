@@ -19,6 +19,11 @@
 //   ... --strips [ROWS]                     the watched picture in strips as it is decoded (Radio::set_strips;
 //                                           ROWS: HDZero's strip size in picture rows, 10 unless given);
 //                                           --frames still writes whole pictures, each put together from its strips
+//   ... --std auto|ntsc|pal                 analog: the video standard (auto: found from the line period)
+//   ... --centre auto|KHZ                   where the watch takes its carrier from: the band's measured middle
+//                                           (auto, the default), or the channel's frequency moved by KHZ
+//   ... --commands                          read lines from stdin while running: "centre auto", "centre KHZ",
+//                                           "std auto|ntsc|pal" (as the options above, in a running watch)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //                                           (HDZero: 960x720 or 720x540)
 //   ... --format legacy|720p60|540p90|540p60|auto   HDZero format (legacy by default)
@@ -39,6 +44,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -48,6 +55,25 @@
 
 using namespace kp;
 static std::atomic<bool> g_stop{false};
+// --commands: the lines read from stdin, for the main loop to carry out
+static std::mutex g_cmd_m;
+static std::vector<std::string> g_cmds;
+
+// "auto", "ntsc" or "pal" as Radio::set_video_std's number; -1: none of them
+static int parse_std(const std::string &v) { return v == "auto" ? 0 : v == "ntsc" ? 1 : v == "pal" ? 2 : -1; }
+
+// "auto" or kHz, as Radio::set_centre takes them; false: neither
+static bool parse_centre(const std::string &v, bool &automatic, double &offset_hz) {
+  if (v == "auto") {
+    automatic = true, offset_hz = 0;
+    return true;
+  }
+  char *end = nullptr;
+  const double khz = std::strtod(v.c_str(), &end);
+  if (v.empty() || *end) return false;
+  automatic = false, offset_hz = khz * 1e3;
+  return true;
+}
 
 int main(int argc, char **argv) {
   std::string mode = "scan";
@@ -62,7 +88,10 @@ int main(int argc, char **argv) {
   hdz::Format format = hdz::Format::Legacy;
 #endif
   Diversity diversity = Diversity::One;
-  bool frames = false, strips = false, frame_headers = false;
+  bool frames = false, strips = false, frame_headers = false, commands = false;
+  int video_std = 0;
+  bool centre_auto = true;
+  double centre_hz = 0;
   int strip_rows = 0;
   for (int i = 1; i < argc; i++) {
     const std::string k = argv[i];
@@ -91,6 +120,18 @@ int main(int argc, char **argv) {
       survey_hi = std::atof(argv[++i]);
     } else if (k == "--dwell" && i + 1 < argc) dwell_ms = std::atof(argv[++i]);
     else if (k == "--frames") frames = true;
+    else if (k == "--commands") commands = true;
+    else if (k == "--std" && i + 1 < argc) {
+      if ((video_std = parse_std(argv[++i])) < 0) {
+        std::fprintf(stderr, "unknown video standard %s\n", argv[i]);
+        return 2;
+      }
+    } else if (k == "--centre" && i + 1 < argc) {
+      if (!parse_centre(argv[++i], centre_auto, centre_hz)) {
+        std::fprintf(stderr, "--centre takes auto or kHz, not %s\n", argv[i]);
+        return 2;
+      }
+    }
     else if (k == "--frame-headers") frame_headers = true;
     else if (k == "--strips") {
       strips = true;
@@ -104,7 +145,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --survey LO_MHZ HI_MHZ [--dwell MS] | --test RATE_SEL "
-                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--commands] [-v]\n");
       return 2;
     }
   }
@@ -152,6 +193,16 @@ int main(int argc, char **argv) {
   radio.set_diversity(diversity);
   radio.set_gain(gain);
   radio.set_strips(strips);
+  radio.set_video_std(video_std);
+  radio.set_centre(centre_auto, centre_hz);
+  if (commands)
+    std::thread([] {  // (it only fills the list: the radio is the main loop's)
+      std::string line;
+      while (std::getline(std::cin, line)) {
+        std::lock_guard<std::mutex> l(g_cmd_m);
+        g_cmds.push_back(line);
+      }
+    }).detach();
   if (strip_rows) radio.set_hdz_strip_rows(strip_rows);
   if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
   if (mode == "survey") {
@@ -163,6 +214,18 @@ int main(int argc, char **argv) {
   const auto t0 = std::chrono::steady_clock::now();
   for (int tick = 1; !g_stop; tick++) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::vector<std::string> cmds;
+    {
+      std::lock_guard<std::mutex> l(g_cmd_m);
+      cmds.swap(g_cmds);
+    }
+    for (const std::string &c : cmds) {
+      const size_t sp = c.find(' ');
+      const std::string name = c.substr(0, sp), arg = sp == std::string::npos ? "" : c.substr(sp + 1);
+      if (name == "std" && parse_std(arg) >= 0) radio.set_video_std(parse_std(arg));
+      else if (name == "centre" && parse_centre(arg, centre_auto, centre_hz)) radio.set_centre(centre_auto, centre_hz);
+      else std::fprintf(stderr, "command not understood: %s\n", c.c_str());
+    }
     if (stop_after >= 0 && std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(stop_after)) {
       radio.stop_scan();
       stop_after = -1;
