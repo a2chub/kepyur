@@ -57,7 +57,16 @@ public:
   void set_std(const VideoStd &s);
   // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
   // (roll_off).
-  void sync_snr(float snr) { set_luma_mhz(roll_off(snr)); }
+  void sync_snr(float snr) {
+    _by_snr = roll_off(snr);
+    set_luma_mhz(capped());
+  }
+  // The brightness is rolled off from here (MHz) at the most, however clean the sync reads (DecoderOpts::
+  // comb_luma_mhz). 0: no such limit.
+  void cap_luma(float mhz) {
+    _cap = mhz;
+    set_luma_mhz(capped());
+  }
   // The lines kept are forgotten: none of them is drawn, or combed with.
   void forget();
   // How many lines apart the lines combed with each other are, and so how many lines late a line is drawn: 1 (NTSC),
@@ -141,6 +150,8 @@ private:
   static constexpr int kKept = 5;
 
   void set_luma_mhz(float mhz);
+  float _by_snr = 0, _cap = 0;  // where the brightness is rolled off from by the sync's noise, and at the most (0: none)
+  float capped() const { return _cap > 0 && (_by_snr <= 0 || _by_snr > _cap) ? _cap : _by_snr; }
   Line &next(Place at);
   // The line that ended so many lines before the last one.
   const Line &back(int lines) const { return _line[(_last + kKept - lines) % kKept]; }

@@ -47,6 +47,7 @@ public:
         comb(picture.load(std::memory_order_relaxed).comb && !comb_chroma), burst(o.hold), filt(fs, o.colour),
         hold(fs, o.coast ? o.coast_s : 0) {
     if (comb_chroma) R.keep_raw();
+    sep.cap_luma(o.comb_luma_mhz);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();

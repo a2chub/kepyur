@@ -6,6 +6,7 @@
 //       the last five: what the decoder does to keep a weak signal's picture, each off to see the others by
 //       themselves (DecoderOpts)
 //       --comb-chroma: the comb filter for colour only, the brightness as without it (PictureOpts::comb_chroma)
+//       --comb-luma MHZ: with --comb, the brightness rolled off from MHZ at the most (DecoderOpts::comb_luma_mhz)
 //       --fields: each field as a picture of its own, its lines once each (PictureOpts::field_pictures): --frames
 //       then writes 720 x 242 (NTSC; PAL 720 x 288) rgb0 pictures. Which field each is goes to stderr: the size and
 //       the first picture's field as it comes, and at the end the pictures that did not alternate
@@ -59,6 +60,7 @@ int main(int argc, char **argv) {
     else if (k == "--woven") woven = true;
     else if (k == "--comb") comb = true;
     else if (k == "--comb-chroma") comb_chroma = true;
+    else if (k == "--comb-luma") o.comb_luma_mhz = static_cast<float>(std::atof(v()));
     else if (k == "--fields") field_pictures = true;
     else if (k == "--no-colour") o.colour = false;  // grey pictures: the brightness alone (DecoderOpts::colour)
     else if (k == "--smooth-lines") smooth = true;
@@ -75,7 +77,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
-      std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [--comb-chroma] [--fine-sync] [--fields] [-v]\n"
+      std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [--comb-chroma] [--comb-luma MHZ] [--fine-sync] [--fields] [-v]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]\n");
       return 2;
     }

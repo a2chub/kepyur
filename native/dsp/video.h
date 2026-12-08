@@ -113,6 +113,12 @@ struct DecoderOpts {
   // six tenths of the way towards each pulse: the lines of a still picture wobble less against each other. No
   // added delay. Off by default.
   bool fine_sync = false;
+  // With the comb filter (PictureOpts::comb): the brightness is rolled off from here (MHz) at the most. The comb
+  // keeps the brightness's detail up to where the sync's noise says (LineSeparator::roll_off: about 4.5 MHz on a
+  // clean signal), and an FM signal's noise is strongest in that detail; a picture that a machine reads is the
+  // steadier for less of it (at 3.6 its brightness is as quiet from field to field as the notch chain's 3 MHz).
+  // 0: no such limit.
+  float comb_luma_mhz = 0;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
