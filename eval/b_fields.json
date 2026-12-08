@@ -1,0 +1,82 @@
+{
+ "kp_replay": "~/repos/kepyur-aq-field/build/desktop-a/kp_replay",
+ "extra": [
+  "--fine-sync",
+  "--comb-chroma",
+  "--fields"
+ ],
+ "results": {
+  "1m-g10": {
+   "frames": 715,
+   "losses": 0.0,
+   "rephases": 0.0,
+   "level_jumps": 0.0,
+   "coasted": 0.0,
+   "holds": 0.0,
+   "locked_pct": 96.6,
+   "colour_noise": 14.38,
+   "false_colour": 14.443,
+   "colour_snr": 5.845,
+   "rows_doubled": false,
+   "corner_x_px": 0.0436,
+   "corner_y_px": 0.0201,
+   "row_shift_px": 0.0496,
+   "noise_t": 6.7754,
+   "corners": 120
+  },
+  "3m-g10": {
+   "frames": 715,
+   "losses": 0.0,
+   "rephases": 0.0,
+   "level_jumps": 0.0,
+   "coasted": 0.0,
+   "holds": 0.0,
+   "locked_pct": 96.6,
+   "colour_noise": 12.782,
+   "false_colour": 9.513,
+   "colour_snr": 5.757,
+   "rows_doubled": false,
+   "corner_x_px": 0.0367,
+   "corner_y_px": 0.0172,
+   "row_shift_px": 0.0422,
+   "noise_t": 5.2781,
+   "corners": 120
+  },
+  "far-g40": {
+   "frames": 475,
+   "losses": 0.0,
+   "rephases": 0.0,
+   "level_jumps": 0.0,
+   "coasted": 0.0,
+   "holds": 0.0,
+   "locked_pct": 96.5,
+   "colour_noise": 13.554,
+   "false_colour": 18.1,
+   "colour_snr": 7.133,
+   "rows_doubled": false,
+   "corner_x_px": 0.0828,
+   "corner_y_px": 0.0229,
+   "row_shift_px": 0.0661,
+   "noise_t": 12.1927,
+   "corners": 120
+  },
+  "walk-g10": {
+   "frames": 1195,
+   "losses": 0.0,
+   "rephases": 0.0,
+   "level_jumps": 51.0,
+   "coasted": 7.0,
+   "holds": 6.0,
+   "locked_pct": 95.6,
+   "colour_noise": 34.232,
+   "false_colour": 30.83,
+   "colour_snr": 2.478,
+   "rows_doubled": false,
+   "corner_x_px": 0.5881,
+   "corner_y_px": 0.3244,
+   "row_shift_px": 0.1883,
+   "noise_t": 18.89,
+   "corners": 120
+  }
+ }
+}
