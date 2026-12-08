@@ -9,8 +9,8 @@
 
 namespace kp {
 
-ChannelFilter::ChannelFilter(double fs, bool always_in)
-    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f) {}
+ChannelFilter::ChannelFilter(double fs, bool always_in, ChannelFilterTuning tuning)
+    : _fs(fs), _always_in(always_in || tuning.force_mhz > 0), _t(tuning), _noise{tuning.on, tuning.off}, _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f) {}
 
 void ChannelFilter::steer(const Sync &s, double seconds) {
   Shape want = _want.load(std::memory_order_relaxed);
@@ -47,7 +47,7 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   // was clean (NoisyLatch; noisy: the filter is in).
   const bool noisy = _noise.update(s.snr, static_cast<float>(std::min(1.0, seconds / kJudgeS)),
                                    static_cast<float>(std::min(1.0, seconds / kLeaveS)));
-  if (!noisy && !_always_in) {
+  if ((!noisy && !_always_in) || _t.force_mhz == 0) {
     if (width > 0) {
       want.width = 0;
       _want.store(want, std::memory_order_relaxed);
@@ -56,7 +56,8 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   }
   // (no depth worth the name seen yet: as wide as for the transmitter that swings widest, which costs the others
   // some of the gain and breaks no picture)
-  const float w = _depth >= kMinDepth ? std::clamp(std::round(kDepths * _depth), kMinMhz, kMaxMhz) : kMaxMhz;
+  const float w = _t.force_mhz > 0 ? _t.force_mhz
+                  : _depth >= kMinDepth ? std::clamp(std::round(_t.depths * _depth), _t.min_mhz, _t.max_mhz) : _t.max_mhz;
   if (width <= 0 || std::fabs(w - width) >= 2) want.width = w;
   if (width <= 0 || std::fabs(_at - want.centre) > 0.5f) want.centre = std::round(_at * 4) / 4;
   _want.store(want, std::memory_order_relaxed);
