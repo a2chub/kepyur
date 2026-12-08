@@ -111,6 +111,10 @@ public:
   // Analog: smooth lines (PictureOpts::smooth_lines): each field's lines in their own place, the lines between
   // interpolated along edges, instead of every line twice. Within the field (no added delay); in a running watch too.
   void set_smooth_lines(bool on) { _smooth = on; }
+  // Analog: field pictures (PictureOpts::field_pictures): each field as a picture of its own with its lines once
+  // each (720 x 242 NTSC, 720 x 288 PAL; Frame::field says which field), instead of a frame with every line twice.
+  // From the next field on; in a running watch too.
+  void set_fields(bool on) { _fields = on; }
   // HDZero: how many picture rows a strip has, from the next frame on. kHdzStripRows unless said: 80 lines, 1.9 ms
   // of picture, 9 strips a frame.
   static constexpr int kHdzStripRows = 10;
@@ -259,6 +263,7 @@ private:
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
   std::atomic<bool> _smooth{false};   // set_smooth_lines
+  std::atomic<bool> _fields{false};   // set_fields
   std::atomic<bool> _ctr_auto{true};  // set_centre
   std::atomic<double> _ctr_manual{0};
   std::atomic<double> _ctr_now{0};    // Hz the watch in hand adds to its channel's frequency (status)

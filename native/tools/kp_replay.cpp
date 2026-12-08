@@ -2,10 +2,13 @@
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [--comb-chroma] [--fine-sync]
-//       [-v] [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]
+//       [--fields] [-v] [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]
 //       the last five: what the decoder does to keep a weak signal's picture, each off to see the others by
 //       themselves (DecoderOpts)
 //       --comb-chroma: the comb filter for colour only, the brightness as without it (PictureOpts::comb_chroma)
+//       --fields: each field as a picture of its own, its lines once each (PictureOpts::field_pictures): --frames
+//       then writes 720 x 242 (NTSC; PAL 720 x 288) rgb0 pictures. Which field each is goes to stderr: the size and
+//       the first picture's field as it comes, and at the end the pictures that did not alternate
 //   kp_replay REC.cs16 --b REC-b.cs16 [--only-b] [--select] [--skew N]
 //       the second antenna's recording beside it (kepyur's own two-antenna recordings): both are combined
 //       (dsp/combine.h) and decoded. --only-b: antenna B alone, to compare. --select: the cleaner antenna alone
@@ -39,7 +42,7 @@ static double json_number(const std::string &txt, const char *key) {
 int main(int argc, char **argv) {
   std::string file, file_b;
   double offset = NAN, start = 0, seconds = 0, cnr = 0, fs = 40e6, mix = 0;
-  bool frames = false, woven = false, as20 = false, comb = false, comb_chroma = false, smooth = false, only_b = false, select = false;
+  bool frames = false, woven = false, as20 = false, comb = false, comb_chroma = false, smooth = false, field_pictures = false, only_b = false, select = false;
   int skew = -1;
   DecoderOpts o;
   for (int i = 1; i < argc; i++) {
@@ -56,6 +59,8 @@ int main(int argc, char **argv) {
     else if (k == "--woven") woven = true;
     else if (k == "--comb") comb = true;
     else if (k == "--comb-chroma") comb_chroma = true;
+    else if (k == "--fields") field_pictures = true;
+    else if (k == "--no-colour") o.colour = false;  // grey pictures: the brightness alone (DecoderOpts::colour)
     else if (k == "--smooth-lines") smooth = true;
     else if (k == "--no-levels") o.follow_levels = false;
     else if (k == "--no-flywheel") o.flywheel = false;
@@ -70,7 +75,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
-      std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [--comb-chroma] [--fine-sync] [-v]\n"
+      std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [--comb-chroma] [--fine-sync] [--fields] [-v]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]\n");
       return 2;
     }
@@ -215,9 +220,24 @@ int main(int argc, char **argv) {
   PictureOpts pic;
   pic.comb = comb;
   pic.comb_chroma = comb_chroma;
+  pic.field_pictures = field_pictures && !woven;
   pic.smooth_lines = smooth;
   int fw = 0, fh = 0;
+  // --fields: pictures so far, the field of the last one, and the pictures whose field was the one before's again
+  uint64_t field_no = 0;
+  int field_was = -1;
+  std::vector<uint64_t> field_repeats;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {
+    if (fr.field >= 0) {
+      if (!field_no)
+        std::fprintf(stderr, "fields: pictures are %d x %d rgb0 (%s), a field each, its lines once. Picture 0 is the %s "
+                     "field and they alternate (exceptions are listed at the end). Top field: row k is line 2k of the "
+                     "%d-line frame; bottom field: row k is line 2k+1 (half a field row lower).\n",
+                     fr.width, fr.height, fr.std->name, fr.field == 1 ? "top" : "bottom", 2 * fr.height);
+      else if (fr.field == field_was) field_repeats.push_back(field_no);
+      field_was = fr.field;
+      field_no++;
+    }
     fw = fr.width;
     fh = fr.height;
     if (frames) std::fwrite(fr.data, 1, static_cast<size_t>(fr.width) * fr.height * 4, stdout);
@@ -288,6 +308,12 @@ int main(int argc, char **argv) {
                (unsigned long long)s.level_jumps, (unsigned long long)s.fields_coasted, (unsigned long long)s.starts_put_right,
                (unsigned long long)s.holds, (unsigned long long)s.filter_changes,
                s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
+  if (field_no) {
+    std::fprintf(stderr, "fields: %llu pictures, %zu with the same field as the one before:", (unsigned long long)field_no,
+                 field_repeats.size());
+    for (uint64_t at : field_repeats) std::fprintf(stderr, " %llu", (unsigned long long)at);
+    std::fprintf(stderr, "\n");
+  }
   if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));
   std::fprintf(stderr, "cpu per second of IQ: combine %.0f ms, demod %.0f ms, decode %.0f ms\n",
                t_combine / (done / fs) * 1e3, t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3);

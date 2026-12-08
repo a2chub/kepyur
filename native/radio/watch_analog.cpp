@@ -199,7 +199,8 @@ void Radio::watch_analog(Bank &b) {
   const int std_force = _std_force;
   if (!_fe || b.fs != _fe_fs || shift != _fe_shift || std_force != _fe_std) {
     _fe = std::make_shared<FrontEnd>(b.fs, shift, [this](const Frame &f) { on_frame(f); }, DecoderOpts{.std_force = std_force},
-                                     PictureOpts{.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load()});
+                                     PictureOpts{.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load(),
+                                                 .field_pictures = _fields.load()});
     _fe_fs = b.fs;
     _fe_shift = shift;
     _fe_std = std_force;
@@ -295,7 +296,8 @@ void Radio::decode_analog_loop() {
     _lat_blk[0] = blk.usb_q_ms, _lat_blk[1] = blk.demod_ms;
     _lat_blk[2] = std::chrono::duration<float, std::milli>(ta - blk.t_done).count();
     _lat_t = ta;
-    cur->set_picture({.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load()});
+    cur->set_picture({.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load(),
+                      .field_pictures = _fields.load()});
     cur->decode(blk.d, blk.t_end);  // (so each picture says when its lines were taken: Frame::times)
     busy += std::chrono::duration<double>(Clock::now() - ta).count();
     {
@@ -331,9 +333,9 @@ void Radio::on_frame(const Frame &f) {
   _lat_sum[3] += std::chrono::duration<double, std::milli>(Clock::now() - _lat_t).count();
   // the field went out when the next one's vertical sync began: its lines are from (lines a field - its first line) down
   // to (lines a field - its first line - its lines) line periods old then. A strip went out at its last line: its
-  // (y1 - y0) / 2 field lines are from none to that many line periods old
+  // (y1 - y0) / 2 field lines (a field picture's: y1 - y0) are from none to that many line periods old
   const bool strip = f.y1 - f.y0 < f.height;
-  _lat_sum[4] += (strip ? (f.y1 - f.y0) / 4.0 : f.std->field_lines + 0.5 - f.std->window.first_line - f.std->window.lines / 2.0) * f.std->T_us / 1e3;
+  _lat_sum[4] += (strip ? (f.y1 - f.y0) / (f.field >= 0 ? 2.0 : 4.0) : f.std->field_lines + 0.5 - f.std->window.first_line - f.std->window.lines / 2.0) * f.std->T_us / 1e3;
   _lat_n++;
   if (_live == static_cast<int>(Kind::Analog)) _frames(f);
 }

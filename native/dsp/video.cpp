@@ -216,6 +216,7 @@ private:
   // The field being drawn goes into the frame, and out, all at once when it ends, or with low latency
   // (PictureOpts::strips) a strip at a time
   bool field_strips = false;  // this field does (strips as the field began)
+  bool field_alone = false;   // this field goes out as a picture of its own (PictureOpts::field_pictures, likewise)
   int part_y = 0;             // the frame's lines [0, part_y) are in and out already
   std::vector<double> row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
   uint64_t frames_out = 0, fields_seen = 0;
@@ -442,7 +443,7 @@ private:
     acq_n = 0;
     lines = lines_locked = 0;
     cur_field = -1;
-    field_strips = false;
+    field_strips = field_alone = false;
     haveA = haveB = false;
     recent_n = recent_locked = recent_pos = 0;
     line_start = -1;
@@ -604,6 +605,10 @@ private:
     // the newest sample it was drawn from is the newest taken: that far before the end of the block in hand
     row_t[k] = blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0;
     if (!field_strips) return;
+    if (field_alone) {
+      if (k + 1 - part_y >= kStripRows) put_rows(static_cast<int>(k + 1));
+      return;
+    }
     const int y1 = static_cast<int>(pic.smooth_lines && cur_field == 1 ? 2 * k + 1 : 2 * k + 2);
     if (y1 - part_y >= 2 * kStripRows) put_part(y1);
   }
@@ -623,6 +628,21 @@ private:
     emit_frame(y0, y1, times_of(y0, y1));
   }
 
+  // A field picture (PictureOpts::field_pictures): rows [part_y, y1) of the field being drawn to the sink, in the
+  // field's own buffer as they were drawn.
+  void put_rows(int y1) {
+    const int A = std_->window.lines;
+    y1 = std::min(y1, A);
+    if (y1 <= part_y) return;
+    const int y0 = part_y;
+    part_y = y1;
+    LineTimes t;
+    for (int r = y0; r < y1 && t.t_first <= 0; r++) t.t_first = row_t[r];
+    for (int r = y1 - 1; r >= y0 && t.t_last <= 0; r--) t.t_last = row_t[r];
+    if (y1 >= A) frames_out++;
+    if (sink) sink(Frame{(cur_field == 1 ? fieldB : fieldA).data(), o.width, A, std_, y0, y1, t, cur_field});
+  }
+
   // When the field rows in frame lines [y0, y1) were taken (LineTimes: of the first and the last of them drawn)
   LineTimes times_of(int y0, int y1) const {
     LineTimes t;
@@ -635,13 +655,17 @@ private:
   // A field begins: strips or not, as the switches say now
   void begin_field() {
     field_strips = o.fields && pic.strips;
+    field_alone = o.fields && pic.field_pictures;
     part_y = 0;
     std::fill(row_t.begin(), row_t.end(), 0);
   }
 
   // The field being drawn has ended (DecoderOpts::fields): what is not out yet of its frame goes out. All of it, or
   // with strips the last one.
-  void field_done() { put_part(std_->window.frame_lines()); }
+  void field_done() {
+    if (field_alone) put_rows(std_->window.lines);
+    else put_part(std_->window.frame_lines());
+  }
   // A frame woven from two fields (not DecoderOpts::fields)
   void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
     weave(a.data(), b.data(), o.width, std_->window.lines, frame.data());

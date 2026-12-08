@@ -159,6 +159,58 @@ static void strips_add_up_to_the_frames() {
   }
 }
 
+// Field pictures (PictureOpts::field_pictures): each field goes out as a picture of its own, its lines once each:
+// the rows a frame has twice, taken at the same times and out no later, whatever the comb filter does and smooth
+// lines would; in strips too, which add up to the same pictures. And each says which field it is, the two in turn.
+static void field_pictures_are_the_fields() {
+  for (const auto &[tv, seconds] : {std::pair{&kNtscTv, 0.3}, std::pair{&kPalTv, 0.31}}) {
+    const Signal s = moving_stripes(seconds, *tv);
+    const int W = 720, A = tv->std.window.lines;
+    for (int combo = 0; combo < 6; combo++) {
+      PictureOpts p;
+      p.comb = combo == 1 || combo == 4;
+      p.comb_chroma = combo == 2 || combo == 5;
+      const std::vector<Picture> frames = frames_of(s, p);
+      p.smooth_lines = combo >= 3;  // (no say)
+      p.field_pictures = true;
+      const std::vector<Picture> fields = frames_of(s, p);
+      p.strips = true;
+      int per_field = 0;
+      const std::vector<Picture> in_strips = frames_of(s, p, &per_field);
+      bool same = frames.size() >= 8 && fields.size() == frames.size() && in_strips.size() == fields.size();
+      for (size_t i = 0; same && i < fields.size(); i++) {
+        const Picture &f = fields[i], &whole = frames[i];
+        same = f.px.size() == static_cast<size_t>(W) * A * 4 && whole.px.size() == 2 * f.px.size() &&
+               f.times.t_first == whole.times.t_first && f.times.t_last == whole.times.t_last &&
+               in_strips[i].px == f.px && in_strips[i].times.t_last == f.times.t_last;
+        for (int r = 0; same && r < A; r++)
+          same = !std::memcmp(f.px.data() + static_cast<size_t>(r) * W * 4, whole.px.data() + static_cast<size_t>(2 * r) * W * 4, W * 4);
+      }
+      CHECK(same);
+      const int strips = (A + kStripRows - 1) / kStripRows;
+      CHECK(per_field >= strips - 1 && per_field <= strips + 1);
+      if (shown(same))
+        std::fprintf(stderr, "  %s, comb %d comb for colour only %d: %zu field pictures of %d rows, %d strips a field\n",
+                     tv->std.name, p.comb, p.comb_chroma, fields.size(), A, per_field);
+    }
+    // which field: the two in turn, and a frame says none
+    std::vector<int> which;
+    bool sized = true;
+    FrontEnd fe(kFs, 0, [&](const Frame &f) {
+      which.push_back(f.field);
+      sized &= f.height == A && f.y0 == 0 && f.y1 == A;
+    }, DecoderOpts{}, PictureOpts{.field_pictures = true});
+    fe.decode(s.d, {});
+    bool in_turn = which.size() >= 8 && sized;
+    for (size_t i = 0; i < which.size(); i++) in_turn &= (which[i] == 0 || which[i] == 1) && (i == 0 || which[i] != which[i - 1]);
+    CHECK(in_turn);
+    int none = 0, frames = 0;
+    FrontEnd plain(kFs, 0, [&](const Frame &f) { frames++, none += f.field == -1 && f.height == 2 * A; });
+    plain.decode(s.d, {});
+    CHECK(frames >= 8 && none == frames);
+  }
+}
+
 // A frame's times: its first line was taken about a field (262.5 lines) before its last, and after the frame
 // before's last. A decoder that is not told when its samples were taken says nothing.
 static void frames_say_when_their_lines_were_taken() {
@@ -813,6 +865,7 @@ int main() {
   a_step_in_the_line_timing();
   fine_sync_steadies_the_grid();
   strips_add_up_to_the_frames();
+  field_pictures_are_the_fields();
   frames_say_when_their_lines_were_taken();
   the_window_keeps_the_whole_picture();
   the_levels_jump_with_a_flashing_light();

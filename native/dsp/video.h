@@ -39,6 +39,11 @@ struct Frame {
   const VideoStd *std;  // the analog standard (nullptr: an HDZero picture, 960 x 720)
   int y0 = 0, y1 = height;  // the lines that are new with this frame (unless said: all of them) ...
   LineTimes times{};    // ... and when they were taken
+  // Field pictures (PictureOpts::field_pictures): which field this picture is, and then it is that field alone, its
+  // lines once each: width x PictureWindow::lines (720 x 242 NTSC, 720 x 288 PAL). 1: the upper (top) field, whose
+  // row k is line 2k of the whole 2-field picture; 0: the lower (bottom) one, whose row k is line 2k + 1, half a
+  // field row further down. -1: not a field picture (a frame as above).
+  int field = -1;
   bool finished() const { return y1 >= height; }
 };
 using FrameSink = std::function<void(const Frame &)>;
@@ -142,6 +147,12 @@ struct PictureOpts {
   // pictures would have to wait for Frame::finished()).
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
+  // Field pictures (DecoderOpts::fields): each field goes out as a picture of its own with only its own lines, each
+  // once: width x PictureWindow::lines, and Frame::field says which field it is (the two lie half a row apart). No
+  // line is written twice and none is made up, so smooth lines has no say; the Frame's data is the decoder's own
+  // field, with no copy. For a reader that is a machine. Out when the field ends, as a frame is (with strips:
+  // kStripRows of its rows at a time, Frame::y0 and y1 in the field's rows). Takes effect at the next field.
+  bool field_pictures : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,

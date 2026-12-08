@@ -24,6 +24,9 @@
 //                                           (auto, the default), or the channel's frequency moved by KHZ
 //   ... --comb                              analog: the comb filter (Radio::set_comb): one line later, no rainbow fringes
 //   ... --smooth-lines                      analog: smooth lines (Radio::set_smooth_lines) instead of every line twice
+//   ... --fields                            analog: each field as a picture of its own, its lines once each
+//                                           (Radio::set_fields): 720 x 242 (NTSC) or 720 x 288 (PAL), half the rows
+//                                           to draw and to read. Which field a picture is: --frame-headers, below
 //   ... --commands                          read lines from stdin while running: "centre auto", "centre KHZ",
 //                                           "std auto|ntsc|pal" (as the options above, in a running watch),
 //                                           "smooth on|off"
@@ -39,6 +42,13 @@
 //                                             header was written. Both on the clock a reader in another process
 //                                             can read too: CLOCK_UPTIME_RAW on macOS (Python's time.monotonic
 //                                             there), CLOCK_MONOTONIC elsewhere
+//                                           With --fields every header is version 2, 48 bytes: the 40 above (u16
+//                                           version 2, u16 header bytes 48; height is the picture's own, 242 or
+//                                           288), then u8 field (1: the top field, whose row k is line 2k of the
+//                                           2-field frame; 2: the bottom field, row k is line 2k + 1; 0: not a
+//                                           field, a whole picture, as HDZero's are), u8 0, u16 lines of that
+//                                           2-field frame (484 / 576; 0 when not a field), u32 0. Without --fields
+//                                           the header is version 1 as it was
 // Status JSON goes to stderr once a second.
 #include <atomic>
 #include <chrono>
@@ -91,7 +101,7 @@ int main(int argc, char **argv) {
   hdz::Format format = hdz::Format::Legacy;
 #endif
   Diversity diversity = Diversity::One;
-  bool frames = false, strips = false, frame_headers = false, commands = false, comb = false, smooth = false;
+  bool frames = false, strips = false, frame_headers = false, commands = false, comb = false, smooth = false, fields = false;
   int video_std = 0;
   bool centre_auto = true;
   double centre_hz = 0;
@@ -138,6 +148,7 @@ int main(int argc, char **argv) {
     else if (k == "--frame-headers") frame_headers = true;
     else if (k == "--comb") comb = true;
     else if (k == "--smooth-lines") smooth = true;
+    else if (k == "--fields") fields = true;
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -150,7 +161,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --survey LO_MHZ HI_MHZ [--dwell MS] | --test RATE_SEL "
-                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--commands] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--fields] [--commands] [-v]\n");
       return 2;
     }
   }
@@ -175,13 +186,15 @@ int main(int argc, char **argv) {
       const double shift = 0;
 #endif
       const auto ns = [shift](double s) { return s > 0 ? static_cast<uint64_t>((s + shift) * 1e9 + 0.5) : 0; };
-      uint8_t h[40] = {'K', 'P', 'F', 'R'};
+      uint8_t h[48] = {'K', 'P', 'F', 'R'};
+      const int hbytes = fields ? 48 : 40;  // (version 2 with --fields: which field the picture is)
       const auto put = [&h](int at, uint64_t v, int bytes) {
         for (int i = 0; i < bytes; i++) h[at + i] = static_cast<uint8_t>(v >> (8 * i));
       };
-      put(4, 1, 2), put(6, sizeof h, 2), put(8, picture_no++, 8), put(16, ns(f.times.t_last), 8), put(24, ns(now), 8);
+      put(4, fields ? 2 : 1, 2), put(6, static_cast<uint64_t>(hbytes), 2), put(8, picture_no++, 8), put(16, ns(f.times.t_last), 8), put(24, ns(now), 8);
       put(32, static_cast<uint64_t>(f.width), 2), put(34, static_cast<uint64_t>(f.height), 2), put(36, pic.size(), 4);
-      std::fwrite(h, 1, sizeof h, stdout);
+      if (f.field >= 0) put(40, f.field == 1 ? 1 : 2, 1), put(42, static_cast<uint64_t>(2 * f.height), 2);
+      std::fwrite(h, 1, static_cast<size_t>(hbytes), stdout);
     }
     std::fwrite(pic.data(), 1, pic.size(), stdout);
     std::fflush(stdout);
@@ -200,6 +213,7 @@ int main(int argc, char **argv) {
   radio.set_strips(strips);
   radio.set_comb(comb);
   radio.set_smooth_lines(smooth);
+  radio.set_fields(fields);
   radio.set_video_std(video_std);
   radio.set_centre(centre_auto, centre_hz);
   if (commands)
