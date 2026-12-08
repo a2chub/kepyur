@@ -13,6 +13,7 @@
 #include <functional>
 #include <vector>
 
+#include "channel_filter.h"
 #include "video_std.h"
 
 namespace kp {
@@ -103,6 +104,9 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
+  // What the channel filter goes by: its thresholds and widths (channel_filter.h). The defaults are the filter as
+  // shipped; anything else is the bench's (kp_replay --filter-*).
+  ChannelFilterTuning filter;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
@@ -138,7 +142,6 @@ struct PictureOpts {
 constexpr int kStripRows = 32;
 
 class Decoder;
-class ChannelFilter;
 
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
 // noisy] -> FM discriminator -> Decoder.

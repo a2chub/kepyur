@@ -1,9 +1,9 @@
 // fpvDROID front end: the channel filter (DecoderOpts::channel_filter). The stream has no filter of its own
 // narrower than its sample rate: at 20 MS/s close to 20 MHz of noise reach the discriminator, and an FM picture
 // needs about 10 dB of carrier over that noise before it is free of sparkles (below that it loses contrast as
-// well). The signal itself is narrower. So while the decoder finds the sync noisy (its depth less than kOn times
-// its noise; until it is more than kOff times with the filter in: sync_noise.h), the stream goes
-// through a low-pass kDepths sync depths wide around the middle of the signal's swing, sync tip to white, as the
+// well). The signal itself is narrower. So while the decoder finds the sync noisy (its depth less than `on` times
+// its noise; until it is more than `off` times with the filter in: sync_noise.h), the stream goes
+// through a low-pass `depths` sync depths wide (ChannelFilterTuning) around the middle of the signal's swing, sync tip to white, as the
 // decoder has them from better times. In within a tenth of a second, out only when the sync has been clean for
 // about a second: a signal at the edge, its sync now noisy and now clean, would have the filter in and out as
 // often, and each change shows in the picture. That width is what recordings of three transmitters with noise added came
@@ -24,6 +24,21 @@
 
 namespace kp {
 
+// What the filter goes by (DecoderOpts::filter). The defaults are the filter as it was tuned on recordings with
+// noise added; the rest is for the bench (kp_replay --filter-on, --filter-off, --filter-mhz, --filter-depths).
+struct ChannelFilterTuning {
+  float on = 24, off = 36;  // in: the sync's depth under `on` times its noise; out again: over `off` times
+  float depths = 6;         // how wide: this many sync depths,
+  float min_mhz = 7, max_mhz = 13;  // but no narrower and no wider than these
+  float force_mhz = -1;     // >= 0: this wide whatever the sync's noise (0: out), once there are levels to put it by
+  // A proposal, not the default (kp_replay --filter-tuned): in already under 30, out over 45. From forcing each
+  // width on two-antenna recordings at 20 MS/s and on a strong one with noise added: with the sync between 24 and
+  // about 32 times its noise the filter still steadies picture features (their sideways jitter 5 to 6 % less with
+  // white noise added, 0 to 2 % on weak recordings; edges 1.5 to 3 % softer), and by 40 it gains nothing. The width
+  // stays: 8 MHz for these transmitters was the best or within the spread of the best at every strength.
+  static constexpr ChannelFilterTuning tuned() { return {.on = 30, .off = 45}; }
+};
+
 class ChannelFilter {
 public:
   static constexpr int kTaps = 23;
@@ -31,7 +46,7 @@ public:
 
   // fs: the stream's sample rate where the filter sits (just ahead of the discriminator). always_in: in whatever
   // the sync's noise, as soon as there are levels to put it by (DecoderOpts::channel_filter_in: for the bench)
-  explicit ChannelFilter(double fs, bool always_in = false);
+  explicit ChannelFilter(double fs, bool always_in = false, ChannelFilterTuning tuning = {});
 
   // A filter: how wide (MHz; 0: out), and its middle, MHz above the carrier.
   struct Shape {
@@ -76,7 +91,6 @@ public:
   uint64_t changes() const { return _changes.load(std::memory_order_relaxed); }  // times it came in, went out or was retuned
 
 private:
-  static constexpr float kOn = 24, kOff = 36, kDepths = 6, kMinMhz = 7, kMaxMhz = 13;
   static constexpr float kMinDepth = 1.0f;  // MHz: a sync depth below any transmitter's (they are 1.3 to 2.0)
   static constexpr double kJudgeS = 0.1;    // in is judged over about this long,
   static constexpr double kLeaveS = 1.0;    // out again over about this long;
@@ -92,7 +106,8 @@ private:
   std::atomic<uint64_t> _changes{0};
   // steer(): is the sync noisy (noisy: the filter is in); how long the lock has been gone; where the levels put
   // the filter's middle and the sync depth, both smoothed (_at_n: times measured); and the deepest sync depth seen
-  NoisyLatch _noise{kOn, kOff};
+  ChannelFilterTuning _t;
+  NoisyLatch _noise;
   double _lost = 0;
   float _at = 0, _now = 0, _depth = 0;
   int _at_n = 0;

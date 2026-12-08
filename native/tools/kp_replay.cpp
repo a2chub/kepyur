@@ -5,12 +5,17 @@
 //       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]
 //       the last five: what the decoder does to keep a weak signal's picture, each off to see the others by
 //       themselves (DecoderOpts)
+//   kp_replay REC.cs16 [--filter-on X] [--filter-off Y] [--filter-depths D] [--filter-min MHZ] [--filter-max MHZ]
+//       [--filter-mhz N] [--filter-tuned]
+//       the channel filter's thresholds and widths (ChannelFilterTuning), to try others; --filter-mhz: N MHz wide
+//       whatever the sync's noise (0: out). --filter-tuned: the proposed thresholds (ChannelFilterTuning::tuned).
 //   kp_replay REC.cs16 --b REC-b.cs16 [--only-b] [--select] [--skew N]
 //       the second antenna's recording beside it (kepyur's own two-antenna recordings): both are combined
 //       (dsp/combine.h) and decoded. --only-b: antenna B alone, to compare. --select: the cleaner antenna alone
 //       instead of the two combined (Diversity: Best). --skew: samples B leads A, instead of the built-in value;
 //       what the recording itself shows is printed first.
 //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -60,6 +65,13 @@ int main(int argc, char **argv) {
     else if (k == "--no-hold") o.hold = false;
     else if (k == "--no-coast") o.coast = false;
     else if (k == "--no-filter") o.channel_filter = false;
+    else if (k == "--filter-tuned") o.filter = ChannelFilterTuning::tuned();
+    else if (k == "--filter-on") o.filter.on = static_cast<float>(std::atof(v()));
+    else if (k == "--filter-off") o.filter.off = static_cast<float>(std::atof(v()));
+    else if (k == "--filter-mhz") o.filter.force_mhz = static_cast<float>(std::atof(v()));
+    else if (k == "--filter-depths") o.filter.depths = static_cast<float>(std::atof(v()));
+    else if (k == "--filter-min") o.filter.min_mhz = static_cast<float>(std::atof(v()));
+    else if (k == "--filter-max") o.filter.max_mhz = static_cast<float>(std::atof(v()));
     else if (k == "--b") file_b = v();
     else if (k == "--only-b") only_b = true;
     else if (k == "--select") select = true;
@@ -68,7 +80,9 @@ int main(int argc, char **argv) {
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [-v]\n"
-                           "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]\n");
+                           "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]\n"
+                           "       [--filter-on X] [--filter-off Y] [--filter-depths D] [--filter-min MHZ] [--filter-max MHZ]\n"
+                           "       [--filter-mhz N] [--filter-tuned]\n");
       return 2;
     }
   }
@@ -237,6 +251,10 @@ int main(int argc, char **argv) {
   std::vector<float> dbuf;
   double t_demod = 0, t_decode = 0, t_combine = 0;
   size_t done = 0, next_report = static_cast<size_t>(fs);
+  // the sync's snr and the filter's width, block by block: the mean of the one, the time at each of the other
+  double snr_sum = 0;
+  size_t snr_n = 0, blocks = 0;
+  std::vector<size_t> at_width(32, 0);
   uint64_t last_frames = 0;
   const auto t0 = std::chrono::steady_clock::now();
   while (done < total) {
@@ -262,6 +280,12 @@ int main(int argc, char **argv) {
     t_demod += std::chrono::duration<double>(tb - ta).count();
     t_decode += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb).count();
     done += n;
+    {
+      const auto s = fe.stats();
+      blocks++;
+      at_width[static_cast<size_t>(std::clamp(std::lround(s.filter_mhz), 0L, 31L))]++;
+      if (!s.acquiring && s.sync_snr > 0) snr_sum += s.sync_snr, snr_n++;
+    }
     if (done >= next_report) {
       next_report += static_cast<size_t>(fs);
       const auto s = fe.stats();
@@ -284,6 +308,10 @@ int main(int argc, char **argv) {
                (unsigned long long)s.level_jumps, (unsigned long long)s.fields_coasted, (unsigned long long)s.starts_put_right,
                (unsigned long long)s.holds, (unsigned long long)s.filter_changes,
                s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
+  std::fprintf(stderr, "filter: mean sync snr %.1f, time at", snr_n ? snr_sum / snr_n : 0.0);
+  for (size_t w = 0; w < at_width.size(); w++)
+    if (at_width[w]) std::fprintf(stderr, " %zu MHz %.0f%%", w, 100.0 * at_width[w] / std::max<size_t>(1, blocks));
+  std::fprintf(stderr, "\n");
   if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));
   std::fprintf(stderr, "cpu per second of IQ: combine %.0f ms, demod %.0f ms, decode %.0f ms\n",
                t_combine / (done / fs) * 1e3, t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3);
