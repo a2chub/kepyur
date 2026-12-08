@@ -167,7 +167,9 @@ static void test_raceband() {
 }
 
 // Android resets a thread's affinity when it moves the app between cpusets: keep_on_core puts it back.
+// (Linux only: macOS has no thread affinity, and cores.cpp does nothing there.)
 static void test_keep_on_core() {
+#ifdef __linux__
   const int c = fastest_core();
   assert(c >= 0);
   assert(keep_on_core(c));    // was on all cores: pinned now
@@ -182,6 +184,7 @@ static void test_keep_on_core() {
   assert(sched_getaffinity(0, sizeof now, &now) == 0);
   assert(CPU_COUNT(&now) == 1 && CPU_ISSET(c, &now));
   assert(sched_setaffinity(0, sizeof all, &all) == 0);
+#endif
 }
 
 static void test_gain_control() {
@@ -206,8 +209,139 @@ static void test_gain_control() {
   assert(none.update(1e4) == 0);
 }
 
+// The receiver as the analog follower sees it: a carrier of `signal` and thermal noise of `thermal` (rms at 0 dB
+// of gain), both raised `slope` dB by a dB of gain (MEASURED 10-11 dB per 10 dB), over the ADC's own floor of 3,
+// limited towards 1150 (the worst seen: 1107), clipped when the carrier's peaks (its rms: a constant envelope)
+// pass the ADC's 1065.
+struct Plant {
+  double signal, thermal = 0.3, slope = 1.0;
+  double raw(double gain_db) const {
+    const double g = std::pow(10.0, gain_db * slope / 20);
+    return std::sqrt((signal * signal + thermal * thermal) * g * g + 9);
+  }
+  double rms(double gain_db) const {
+    const double x = raw(gain_db);
+    return x / std::pow(1 + std::pow(x / 1150, 4), 0.25);
+  }
+  bool clipped(double gain_db) const { return raw(gain_db) > 1065; }
+};
+
+// `stretches` of 50 ms of `p` (its level read `jitter` off, one way then the other); returns the stretch after
+// which the gain last moved (0: never).
+static int follow(GainControl &g, const Plant &p, int stretches, double jitter = 0) {
+  int last = 0;
+  for (int i = 1; i <= stretches; i++) {
+    const double before = g.gain();
+    g.update(p.rms(before) * (1 + (i % 2 ? jitter : -jitter)), p.clipped(before));
+    if (g.gain() != before) last = i;
+  }
+  return last;
+}
+
+static bool in_window(const GainControl &g, const Plant &p) {
+  return p.rms(g.gain()) >= kAnalogGain.low && p.rms(g.gain()) <= kAnalogGain.high && !p.clipped(g.gain());
+}
+
+static void test_gain_follow_analog() {
+  const double max = 49.4;
+  const Plant near{250}, mid{100}, far{1.0}, none{0};
+  {  // near: 995 raw at the starting 12 dB. Down once, after 0.1 s over the window
+    GainControl g(12, max, kAnalogGain);
+    assert(follow(g, near, 200, 0.02) == 2 && g.changes() == 1 && g.gain() < 12 && in_window(g, near));
+  }
+  {  // very near: clipped at 12 dB. Down 12 dB on the first stretch, and that is inside the window
+    GainControl g(12, max, kAnalogGain);
+    const Plant hot{300};
+    assert(g.update(hot.rms(12), hot.clipped(12)) == 0);
+    assert(follow(g, hot, 200, 0.02) == 0 && g.changes() == 1 && in_window(g, hot));
+  }
+  {  // too near for the bottom of the range: it stays there, and does not count changes it cannot make
+    GainControl g(12, max, kAnalogGain);
+    const Plant over{3000};
+    follow(g, over, 200);
+    assert(g.gain() == 0 && g.changes() == 1);
+  }
+  {  // already right: nothing
+    GainControl g(12, max, kAnalogGain);
+    assert(follow(g, mid, 200, 0.02) == 0 && g.changes() == 0);
+  }
+  {  // far: 5 at 12 dB, nearly all of it the ADC's floor. Up in three moves within 1.1 s, never over the window
+    GainControl g(12, max, kAnalogGain);
+    for (int i = 0; i < 200; i++) {
+      const double before = g.gain();
+      g.update(far.rms(before), far.clipped(before));
+      assert(g.gain() >= before && far.rms(g.gain()) <= kAnalogGain.high);
+    }
+    assert(g.changes() == 3 && in_window(g, far));
+    GainControl h(12, max, kAnalogGain);
+    assert(follow(h, far, 200) <= 21);
+  }
+  {  // ... also where a dB of gain gives 1.1 dB of level: the larger steps do not pass the window
+    GainControl g(12, max, kAnalogGain);
+    const Plant steep{1.0, 0.3, 1.1};
+    for (int i = 0; i < 200; i++) {
+      const double before = g.gain();
+      g.update(steep.rms(before), steep.clipped(before));
+      assert(g.gain() >= before);
+    }
+    assert(in_window(g, steep));
+  }
+  {  // near -> far (44 dB weaker at once) -> near: settled within 1.8 s / 0.6 s, in the window, no move after
+    GainControl g(12, max, kAnalogGain);
+    follow(g, near, 100, 0.02);
+    unsigned c = g.changes();
+    assert(follow(g, far, 400, 0.02) <= 36 && in_window(g, far) && g.changes() - c <= 5);
+    c = g.changes();
+    assert(follow(g, near, 400, 0.02) <= 12 && in_window(g, near) && g.changes() - c <= 5);
+  }
+  {  // a level on the window's lower edge, read 3 % either side of it: no hunting (at most one move, to the middle)
+    GainControl g(12, max, kAnalogGain);
+    const Plant edge{kAnalogGain.low / std::pow(10.0, 12 / 20.0), 0};
+    assert(std::fabs(edge.rms(12) - kAnalogGain.low) < 2);
+    follow(g, edge, 2000, 0.03);
+    assert(g.changes() == 0);  // (half its readings are inside: it stays)
+    const Plant under{edge.signal * 0.96, 0};  // just under it: every reading outside or on the edge
+    follow(g, under, 2000, 0.03);
+    assert(g.changes() == 1 && in_window(g, under) && std::fabs(under.rms(g.gain()) - kAnalogGain.target) < 30);
+    GainControl h(12, max, kAnalogGain);  // ... and on the upper edge
+    const Plant top{kAnalogGain.high * 1.07 / std::pow(10.0, 12 / 20.0), 0};  // (reads ~800 once limited)
+    assert(std::fabs(top.rms(12) - kAnalogGain.high) < 15);
+    follow(h, top, 2000, 0.03);
+    assert(h.changes() == 0);
+    const Plant over{top.signal * 1.08, 0};
+    follow(h, over, 2000, 0.03);
+    assert(h.changes() == 1 && in_window(h, over));
+  }
+  {  // a fade of 0.25 s (20 dB down) and a level swinging 5 dB either way are not followed
+    GainControl g(12, max, kAnalogGain);
+    const Plant faded{10};
+    follow(g, mid, 50);
+    assert(follow(g, faded, 5) == 0);
+    assert(follow(g, mid, 50) == 0);
+    for (int i = 0; i < 400; i++) {
+      const Plant swing{100 * std::pow(10.0, 5 * std::sin(i * 0.3) / 20)};
+      g.update(swing.rms(g.gain()), swing.clipped(g.gain()));
+    }
+    assert(g.changes() == 0);
+  }
+  {  // no carrier: the gain goes up until the receiver's noise fills the window or the range ends, and stays;
+     // a transmitter switched on beside it is then answered within 0.6 s
+    GainControl g(12, max, kAnalogGain);
+    const int last = follow(g, none, 400, 0.02);
+    assert(last <= 40 && g.gain() > 40);
+    assert(follow(g, near, 400, 0.02) <= 12 && in_window(g, near));
+  }
+  {  // a receiver without a gain range (the simulator without KP_SIM_GAIN)
+    GainControl g(12, 0, kAnalogGain);
+    assert(g.update(1, false) == 12);  // (held 0.3 s first)
+    follow(g, far, 20);
+    assert(g.gain() == 0);
+  }
+}
+
 int main() {
   test_gain_control();
+  test_gain_follow_analog();
   test_scan_nothing_ever();
   test_scan_nothing_keeps_watched_channel();
   test_scan_best_first();

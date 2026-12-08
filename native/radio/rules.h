@@ -1,6 +1,6 @@
 // The radio's rules, kept apart from the hardware so they can be tested: how a scan's sightings merge into the
 // list of pilots and what is watched next, when stream restarts count as an unstable USB link, signal bars from
-// analog's SNR and HDZero's EVM, and the gain that follows the signal level (HDZero).
+// analog's SNR and HDZero's EVM, and the gain that follows the signal level (HDZero; analog when asked).
 #pragma once
 #include <array>
 #include <cstdint>
@@ -71,21 +71,51 @@ int snr_bars(float snr_db);
 
 // The gain during a watch, from the level of the samples (rms in 12-bit ADC units). Too little gain leaves a
 // weak signal under the ADC's own noise, too much overloads the receiver (dsp/hdz/README.md "Gain"). Outside
-// kLow..kHigh the gain moves towards kTarget in whole dB, at most kUp up and kDown down per stretch, and the
-// stretch after a change is skipped (it holds samples of both gains). MEASURED: clean at rms 411, overloaded at
-// 810; an overloaded receiver limits at rms ~1250, so the level it shows is never above the true one and a
-// large step down cannot overshoot (kDown is what 1250 asks for).
+// low..high the gain moves towards target in whole dB, at most `up` up and `down` down per change, and the
+// stretch after a change is skipped (it holds samples of both gains). up_hold / down_hold: how many stretches in
+// a row must be under low / over high before the gain moves (1: at once). clip_down > 0: a stretch that says it
+// is clipped moves the gain down by that much at once, whatever its level reads (a limited signal reads lower
+// than it is).
+struct GainLaw {
+  double target, low, high;  // rms
+  double up, down;           // dB per change
+  int up_hold = 1, down_hold = 1;
+  double clip_down = 0;
+};
+// HDZero. MEASURED: clean at rms 411, overloaded at 810; an overloaded receiver limits at rms ~1250, so the level
+// it shows is never above the true one and a large step down cannot overshoot (down is what 1250 asks for).
+inline constexpr GainLaw kHdzGain{150, 85, 260, 6, 18};
+// Analog FM (kp_live --gain follow), stretches of 50 ms. An FM carrier has a constant envelope: its peaks are at
+// its rms, so it may sit far nearer the ADC's limit than HDZero's OFDM. MEASURED (2026-12-08, one T3U Plus, IQ
+// recordings replayed, level = the stronger antenna's rms with its DC out): the picture's temporal noise falls
+// steeply up to rms ~100 (3 m: 7.2 at rms 37, 6.0 at 98; far: 16.3 at 12, 12.9 at 92), by 1-3 % more up to
+// ~300 and not measurably above (3 m: 5.83 at 338, 5.76 at 991 with |I|, |Q| limited at ~1065). The chip's own
+// AGC at 30 cm read rms ~1107 with a much noisier picture. So: keep 200..800, go to 400, which leaves 6 dB to
+// either edge (no hunting at an edge: one move lands in the middle) and 8 dB from the target to the limit.
+// Up only after 0.3 s under the window (a fade is not followed), down after 0.1 s over it, and at once by
+// 12 dB when clipped (from the limit that lands at ~265: inside the window, so it cannot bounce).
+inline constexpr GainLaw kAnalogGain{400, 200, 800, 12, 12, 6, 2, 12};
+// rms at or over which a stretch of analog samples counts as clipped, and the |I| or |Q| a clipped sample has
+// (the watch calls a stretch clipped when over kClipShare of its samples have one).
+inline constexpr double kClipRms = 1000, kClipSample = 1024, kClipShare = 0.01;
+
 class GainControl {
  public:
-  static constexpr double kTarget = 150, kLow = 85, kHigh = 260;  // rms
-  static constexpr double kUp = 6, kDown = 18;                    // dB per change
-  explicit GainControl(double gain_db = 12, double max_db = 0) : gain_(gain_db), max_(max_db) {}
-  double update(double rms);  // one stretch of samples; returns the gain to use from now on
+  static constexpr double kTarget = kHdzGain.target, kLow = kHdzGain.low, kHigh = kHdzGain.high;  // rms
+  static constexpr double kUp = kHdzGain.up, kDown = kHdzGain.down;                               // dB per change
+  explicit GainControl(double gain_db = 12, double max_db = 0, const GainLaw &law = kHdzGain)
+      : law_(law), gain_(gain_db), max_(max_db) {}
+  // one stretch of samples; returns the gain to use from now on
+  double update(double rms, bool clipped = false);
   double gain() const { return gain_; }
+  unsigned changes() const { return changes_; }
 
  private:
+  GainLaw law_;
   double gain_, max_;
   bool skip_ = false;
+  int low_n_ = 0, high_n_ = 0;  // stretches in a row under / over the window
+  unsigned changes_ = 0;
 };
 
 }  // namespace kp
