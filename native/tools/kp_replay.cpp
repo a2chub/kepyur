@@ -5,6 +5,7 @@
 //       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]
 //       the last five: what the decoder does to keep a weak signal's picture, each off to see the others by
 //       themselves (DecoderOpts)
+//   --click-repair: the clicks of a weak signal taken out of the discriminator's output (dsp/click_repair.h)
 //   kp_replay REC.cs16 --b REC-b.cs16 [--only-b] [--select] [--skew N]
 //       the second antenna's recording beside it (kepyur's own two-antenna recordings): both are combined
 //       (dsp/combine.h) and decoded. --only-b: antenna B alone, to compare. --select: the cleaner antenna alone
@@ -60,6 +61,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-hold") o.hold = false;
     else if (k == "--no-coast") o.coast = false;
     else if (k == "--no-filter") o.channel_filter = false;
+    else if (k == "--click-repair") o.click_repair = true;
     else if (k == "--b") file_b = v();
     else if (k == "--only-b") only_b = true;
     else if (k == "--select") select = true;
@@ -68,7 +70,7 @@ int main(int argc, char **argv) {
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [-v]\n"
-                           "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]\n");
+                           "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter] [--click-repair]\n");
       return 2;
     }
   }
@@ -284,6 +286,9 @@ int main(int argc, char **argv) {
                (unsigned long long)s.level_jumps, (unsigned long long)s.fields_coasted, (unsigned long long)s.starts_put_right,
                (unsigned long long)s.holds, (unsigned long long)s.filter_changes,
                s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
+  if (o.click_repair)
+    std::fprintf(stderr, "click repair: %llu clicks (%.0f a second), %llu dips evened out (%.0f a second)\n",
+                 (unsigned long long)s.clicks, s.clicks / (done / fs), (unsigned long long)s.dips, s.dips / (done / fs));
   if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));
   std::fprintf(stderr, "cpu per second of IQ: combine %.0f ms, demod %.0f ms, decode %.0f ms\n",
                t_combine / (done / fs) * 1e3, t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3);
