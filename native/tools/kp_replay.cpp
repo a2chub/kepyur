@@ -1,7 +1,7 @@
 // kp_replay: run kepyur's scanner DSP and video decoder over a recording (.cs16 + .json from wsdr_probe,
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
-//   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [-v]
+//   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--frames] [--woven] [--comb] [--fine-sync] [-v]
 //       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--no-filter]
 //       the last five: what the decoder does to keep a weak signal's picture, each off to see the others by
 //       themselves (DecoderOpts)
@@ -58,6 +58,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-levels") o.follow_levels = false;
     else if (k == "--no-flywheel") o.flywheel = false;
     else if (k == "--no-hold") o.hold = false;
+    else if (k == "--fine-sync") o.fine_sync = true;
     else if (k == "--no-coast") o.coast = false;
     else if (k == "--no-filter") o.channel_filter = false;
     else if (k == "--b") file_b = v();

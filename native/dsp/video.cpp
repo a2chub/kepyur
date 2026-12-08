@@ -118,8 +118,12 @@ public:
       if (o.hold) sync_ring.put(n, mb, pn);
       for (size_t k = 0; k < pn;) {
         k += quiet_run(mb + k, pn - k);
-        if (k < pn) track(mb[k++]);
+        if (k < pn) {
+          track(mb[k], k ? mb[k - 1] : m_before);
+          k++;
+        }
       }
+      m_before = mb[pn - 1];
       filter_to(n);
       d += pn;
       cnt -= pn;
@@ -161,6 +165,23 @@ private:
   uint64_t low_start = 0;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
   double hs_len = 0;  // how long hsyncs have been lately, in samples (on_hsync)
+  // Fine sync (DecoderOpts::fine_sync): the pulses' edges to a fraction of a sample, and a narrower line loop
+  float m_before = 0;  // the sync path's last value of the piece before (push_block)
+  double low_at = 0;   // where the pulse in hand went under the threshold (crossed)
+  int fine_n = 0;      // lines that found their hsync since the grid was new (fine_loop)
+  int far_run = 0;     // ... and how many in a row were far off it, the same way (+ late, - early)
+  // The loop when locked: a twentieth of the way towards each pulse, and the period by a hundredth of that (on the
+  // recordings anything from 0.03 to 0.1 drew the same; 0.2 and up let the pulses' noise through to the rows).
+  static constexpr double kFineKp = 0.05, kFineKi = 0.0005;
+  static constexpr double kFineClip = 1.5;  // samples: a pulse further off the grid counts as this far off
+  static constexpr int kFineWide = 8;       // the first lines on a new grid are not held to that
+  static constexpr int kFineMissed = 24;    // lines without an hsync after which the grid counts as new
+  // A pulse is as long as hsyncs are to within this (us), and hs_len follows the pulses this slowly: after the
+  // vertical interval the levels sag for some twenty lines and the pulses come out up to 0.17 us (3.5 samples)
+  // shorter or longer against the kept threshold. Their middles stay where they are; called odd, as they are to
+  // 0.1 us without the switch, such pulses were placed by one edge or the other, half a sample apart from line to
+  // line, and the top of the picture wobbled.
+  static constexpr double kFineOddUs = 0.3, kFineLen = 1.0 / 256;
   double T = 0, line_start = -1;
   uint64_t lines = 0, lines_locked = 0, acquisitions = 0, losses = 0;
   int64_t line_idx = 0;  // the line in hand, counted from construction
@@ -221,7 +242,8 @@ private:
 
   // The pulse tracking for the next sample (m: its sync-path value). The luma and colour paths are behind it
   // (see push_block): filter_to(n) brings them up to and including this sample before anything that uses them.
-  inline void track(float m) {
+  // (before: the sample ahead of it, for where between the two the threshold was crossed: fine sync)
+  inline void track(float m, float before) {
     const uint64_t now = n++;
     if (acquiring) {
       if (acq_n < acq.size()) {
@@ -238,6 +260,7 @@ private:
       low = true;
       low_start = now;
       longrun = false;
+      if (o.fine_sync) low_at = crossed(now, levels.sign * before, w, thr);
     } else if (low) {
       if (!longrun && now - low_start > 0.3 * T) {
         longrun = true;
@@ -251,7 +274,12 @@ private:
         const double wid = (now - low_start) / fs * 1e6;
         if (wid > kHsMinUs && wid < kHsMaxUs) {
           filter_to(n);
-          on_hsync(static_cast<double>(low_start), static_cast<double>(now - low_start));
+          if (o.fine_sync) {
+            const double up_at = crossed(now, levels.sign * before, w, thr);
+            on_hsync(low_at, up_at - low_at);
+          } else {
+            on_hsync(static_cast<double>(low_start), static_cast<double>(now - low_start));
+          }
         }
       }
       line_low++;
@@ -286,6 +314,15 @@ private:
     render_line(ls, locked, sync.own);
     close_line(next_start, sync.own.has_value());
     check_lost();
+  }
+
+  // Fine sync: where the sync path crossed the threshold between the sample ahead of `now` (value a) and that one
+  // (value b), on the scale where a pulse found by whole samples begins at its first sample under the threshold:
+  // that one is half a sample after the crossing on average, so the picture stays where it is without the switch.
+  static double crossed(uint64_t now, float a, float b, float thr) {
+    const float d = a - b;
+    const double f = d != 0 ? std::clamp(static_cast<double>((a - thr) / d), 0.0, 1.0) : 0.5;
+    return static_cast<double>(now) - 0.5 + f;
   }
 
   // Which line of the field in hand the line in hand is, for the log (-1: no field)
@@ -401,6 +438,7 @@ private:
     rhythm.reset();
     miss_run = stray_run = 0;
     last_stray = -1;
+    fine_n = far_run = 0;
     hs_len = 0;
     stream_epoch++;
     hold.restart();
@@ -706,6 +744,29 @@ private:
     return stray_run >= 2 && last_stray >= 0 && std::fabs(edge - last_stray - T) < 0.03 * T;
   }
 
+  // Fine sync: the line loop for an hsync measured at `at` where one was due at pred; returns where the next line
+  // begins, and moves T. A second-order loop (phase and period) in place of the fixed six tenths towards each
+  // pulse: a camera's line timing is a crystal's, and what a single pulse's edge says against it is mostly noise.
+  //  - Wide (the six tenths, as without the switch) for the first lines on a new grid (after acquisition, a
+  //    re-phase, the fold's hold or a long run of lines without an hsync), narrowing as a running mean would.
+  //  - Narrow when locked (kFineKp): and a pulse further off than kFineClip samples counts as that far off only,
+  //    so one that noise or a dip moved shifts the grid by less than a twentieth of a pixel.
+  //  - A signal that has really stepped brings such pulses in a row, all off the same way: from the second on the
+  //    loop is wide again and follows as it does without the switch.
+  double fine_loop(double at, double pred) {
+    double err = at - pred;
+    if (miss_run >= kFineMissed) fine_n = 0;
+    const bool far = std::fabs(err) > kFineClip;
+    const int way = !far ? 0 : err > 0 ? 1 : -1;
+    far_run = way != 0 && far_run * way > 0 ? far_run + way : way;
+    if (std::abs(far_run) >= 2) fine_n = 0;
+    const double kp = std::max(kFineKp, std::min(0.6, 2.0 / (fine_n + 2)));
+    if (fine_n >= kFineWide) err = std::clamp(err, -kFineClip, kFineClip);
+    if (fine_n < 1 << 20) fine_n++;
+    T += (kp >= 0.6 ? 0.003 : kFineKi) * err;
+    return pred + kp * err;
+  }
+
   // An hsync-width pulse has ended: it began at edge and was len samples long.
   void on_hsync(double edge, double len) {
     if (line_start < 0) {
@@ -722,8 +783,12 @@ private:
     // (Taken by its beginning alone, a pulse that began 0.85 us early moved the grid 0.5 us at once, 7 pixels,
     // for the lines after it to pull back.)
     const double by_end = edge + len - hs_len;
-    const bool odd = hs_len > 0 && std::fabs(len - hs_len) > 0.1e-6 * fs;
-    const double at = odd && std::fabs(by_end - pred) < std::fabs(edge - pred) ? by_end : edge;
+    const bool odd = hs_len > 0 && std::fabs(len - hs_len) > (o.fine_sync ? kFineOddUs * 1e-6 : 0.1e-6) * fs;
+    double at = odd && std::fabs(by_end - pred) < std::fabs(edge - pred) ? by_end : edge;
+    // Fine sync: a pulse as long as hsyncs are is placed by both its edges (its middle, less half of hs_len). Their
+    // noise is two samples' instead of one's, and a threshold that is a little off (the levels follow slowly) moves
+    // the two edges opposite ways, the middle not at all.
+    if (o.fine_sync && !odd && hs_len > 0) at = 0.5 * (edge + by_end);
     // How far from where it was due a pulse may begin and still be the line's hsync: the line PLL's own window, or
     // less where the hold says so (LineHold::pulses).
     //  - Held by the fold, a pulse where the grid has the hsync counts as that line's, and steers nothing. One
@@ -743,9 +808,15 @@ private:
       if (!held) {
         // hs_len follows the pulses a sixteenth of a sample at a time, whatever their length: one that something
         // ran into does not move it
-        hs_len = hs_len > 0 ? hs_len + std::clamp(len - hs_len, -1.0, 1.0) * (1.0 / 16) : len;
-        ns = 0.6 * at + 0.4 * pred;
-        T = 0.995 * T + 0.005 * (ns - line_start);
+        hs_len = hs_len > 0 ? hs_len + std::clamp(len - hs_len, -1.0, 1.0) * (o.fine_sync ? kFineLen : 1.0 / 16) : len;
+        if (o.fine_sync) {
+          ns = fine_loop(at, pred);
+        } else {
+          ns = 0.6 * at + 0.4 * pred;
+          T = 0.995 * T + 0.005 * (ns - line_start);
+        }
+      } else {
+        fine_n = 0;  // (the fold steers: the lines' own loop starts wide when it has the grid again)
       }
       miss_run = 0;
       stray_run = 0;
@@ -773,6 +844,7 @@ private:
       line_has_longrun = false;
       stray_run = 0;
       miss_run = 0;
+      fine_n = far_run = 0;
       hold.jumped();
       vert.reset();
     }

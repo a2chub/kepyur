@@ -103,6 +103,11 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
+  // Fine sync: each hsync is placed to a fraction of a sample (where its edges cross the threshold, between two
+  // samples) and the line grid follows the pulses through a narrow second-order loop, instead of whole samples and
+  // six tenths of the way towards each pulse: the lines of a still picture wobble less against each other. No
+  // added delay. Off by default.
+  bool fine_sync = false;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set

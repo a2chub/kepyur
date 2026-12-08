@@ -71,6 +71,55 @@ static void a_step_in_the_line_timing() {
   CHECK(st.acquisitions == 1 && st.losses == 0);
 }
 
+// How far the decoder's line grid is from the signal's, as it stands after each block (samples, the standard
+// deviation), from 0.15 s on: every line of the signal begins a whole number of line periods after sample 0.
+static double grid_scatter(const Signal &s, const DecoderOpts &o) {
+  FrontEnd fe(kFs, 0, [](const Frame &) {}, o);
+  double sum = 0, sq = 0;
+  int n = 0;
+  feed(fe, s, [&](size_t at) {
+    const double g = fe.stats().grid;
+    if (at < 0.15 * kFs || g < 0) return;
+    const double off = std::remainder(g, kT);
+    sum += off, sq += off * off, n++;
+  });
+  if (n < 100) return 1e9;
+  return std::sqrt(std::max(0.0, sq / n - (sum / n) * (sum / n)));
+}
+
+// Fine sync (DecoderOpts::fine_sync). The signal here has its edges on whole samples, and a line is not a whole
+// number of them: each hsync is up to half a sample from its place. Without the switch the grid goes six tenths of
+// the way after each; with it the grid keeps to the signal's own, a few hundredths of a sample from it. Dips, gaps
+// and steps in the line timing are taken as without it.
+static void fine_sync_steadies_the_grid() {
+  const DecoderOpts fine{.fine_sync = true};
+  const Signal s = video(0.5, on_the_grid, nullptr);
+  const double coarse = grid_scatter(s, DecoderOpts{}), steady = grid_scatter(s, fine);
+  CHECK(steady < 0.08 && steady < 0.5 * coarse);
+  if (shown(steady < 0.08 && steady < 0.5 * coarse))
+    std::fprintf(stderr, "  the grid's scatter: %.3f samples, with fine sync %.3f\n", coarse, steady);
+  const DecoderStats plain = decode(s, fine);
+  CHECK(plain.rephases == 0 && plain.acquisitions == 1 && plain.losses == 0);
+  CHECK(std::fabs(plain.line_us - 63.5556) < 0.001);
+  const uint64_t locked = decode(video(0.4, on_the_grid, nullptr), fine).lines_locked;
+  CHECK(locked == clean().lines_locked);
+  const DecoderStats dip = decode(video(0.4, on_the_grid, [](Signal &sig, int64_t line, double start) {
+    if (line % 97 == 40) sig.put(start - 0.85 * kUs, start, kTip - 1.f);
+  }), fine);
+  CHECK(dip.rephases == 0 && dip.lines_locked == locked);
+  const DecoderStats gap = decode(video(0.4, on_the_grid, [](Signal &sig, int64_t line, double start) {
+    if (line % 97 == 40) sig.put(start + 1.3 * kUs, start + 1.6 * kUs, kBlank + 1.f);
+  }), fine);
+  CHECK(gap.rephases == 0 && gap.lines_locked == locked);
+  for (const double us : {0.5, 1.5, 4.0, -0.5, -4.0}) {
+    const Signal stepped = video(0.4, [us](int64_t line) { return line >= 3000 ? us * kUs : 0.0; }, nullptr);
+    const DecoderStats st = decode(stepped, fine);
+    CHECK(st.rephases == 0 && st.lines_locked == locked);
+  }
+  const DecoderStats far = decode(video(0.4, [](int64_t line) { return line >= 3000 ? 12.0 * kUs : 0.0; }, nullptr), fine);
+  CHECK(far.rephases == 1 && far.acquisitions == 1 && far.losses == 0);
+}
+
 // ---------------------------------------------------------------------------------------- strips
 
 // With strips on, the pictures are the same as without them, lines and times, and every field goes out in strips
@@ -736,6 +785,7 @@ int main() {
   a_dip_ahead_of_the_hsync();
   a_gap_in_the_hsync();
   a_step_in_the_line_timing();
+  fine_sync_steadies_the_grid();
   strips_add_up_to_the_frames();
   frames_say_when_their_lines_were_taken();
   the_window_keeps_the_whole_picture();
