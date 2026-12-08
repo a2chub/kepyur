@@ -103,6 +103,7 @@ int main(int argc, char **argv) {
 #endif
   Diversity diversity = Diversity::One;
   bool frames = false, strips = false, frame_headers = false, commands = false, comb = false, smooth = false, fields = false;
+  bool comb_chroma = false, fine_sync = false, click_repair = false, filter_tuned = false;
   int video_std = 0;
   bool centre_auto = true;
   double centre_hz = 0;
@@ -153,6 +154,10 @@ int main(int argc, char **argv) {
     else if (k == "--comb") comb = true;
     else if (k == "--smooth-lines") smooth = true;
     else if (k == "--fields") fields = true;
+    else if (k == "--comb-chroma") comb_chroma = true;
+    else if (k == "--fine-sync") fine_sync = true;
+    else if (k == "--click-repair") click_repair = true;
+    else if (k == "--filter-tuned") filter_tuned = true;
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -165,7 +170,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --survey LO_MHZ HI_MHZ [--dwell MS] | --test RATE_SEL "
-                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto|follow] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--fields] [--commands] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto|follow] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--fields] [--comb-chroma] [--fine-sync] [--click-repair] [--filter-tuned] [--commands] [-v]\n");
       return 2;
     }
   }
@@ -218,6 +223,8 @@ int main(int argc, char **argv) {
   radio.set_comb(comb);
   radio.set_smooth_lines(smooth);
   radio.set_fields(fields);
+  radio.set_comb_chroma(comb_chroma);
+  radio.set_analog_decoder(fine_sync, click_repair, filter_tuned);
   radio.set_video_std(video_std);
   radio.set_centre(centre_auto, centre_hz);
   if (commands)

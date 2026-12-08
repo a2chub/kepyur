@@ -117,6 +117,16 @@ public:
   // each (720 x 242 NTSC, 720 x 288 PAL; Frame::field says which field), instead of a frame with every line twice.
   // From the next field on; in a running watch too.
   void set_fields(bool on) { _fields = on; }
+  // Analog: the comb filter for colour only (PictureOpts::comb_chroma), from the next field on.
+  void set_comb_chroma(bool on) { _comb_chroma = on; }
+  // Analog: the decoder's switches that a decoder is made with (DecoderOpts::fine_sync, click_repair, and the
+  // channel filter's proposed thresholds, ChannelFilterTuning::tuned). Taken by the next decoder that is made:
+  // set them before the watch starts.
+  void set_analog_decoder(bool fine_sync, bool click_repair, bool filter_tuned) {
+    _fine_sync = fine_sync;
+    _click_repair = click_repair;
+    _filter_tuned = filter_tuned;
+  }
   // HDZero: how many picture rows a strip has, from the next frame on. kHdzStripRows unless said: 80 lines, 1.9 ms
   // of picture, 9 strips a frame.
   static constexpr int kHdzStripRows = 10;
@@ -270,6 +280,8 @@ private:
   std::atomic<bool> _strips{false};   // set_strips
   std::atomic<bool> _smooth{false};   // set_smooth_lines
   std::atomic<bool> _fields{false};   // set_fields
+  std::atomic<bool> _comb_chroma{false};  // set_comb_chroma
+  std::atomic<bool> _fine_sync{false}, _click_repair{false}, _filter_tuned{false};  // set_analog_decoder
   std::atomic<bool> _ctr_auto{true};  // set_centre
   std::atomic<double> _ctr_manual{0};
   std::atomic<double> _ctr_now{0};    // Hz the watch in hand adds to its channel's frequency (status)
