@@ -199,7 +199,7 @@ void Radio::watch_analog(Bank &b) {
   const int std_force = _std_force;
   if (!_fe || b.fs != _fe_fs || shift != _fe_shift || std_force != _fe_std) {
     _fe = std::make_shared<FrontEnd>(b.fs, shift, [this](const Frame &f) { on_frame(f); }, DecoderOpts{.std_force = std_force},
-                                     PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
+                                     PictureOpts{.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load()});
     _fe_fs = b.fs;
     _fe_shift = shift;
     _fe_std = std_force;
@@ -295,7 +295,7 @@ void Radio::decode_analog_loop() {
     _lat_blk[0] = blk.usb_q_ms, _lat_blk[1] = blk.demod_ms;
     _lat_blk[2] = std::chrono::duration<float, std::milli>(ta - blk.t_done).count();
     _lat_t = ta;
-    cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
+    cur->set_picture({.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load()});
     cur->decode(blk.d, blk.t_end);  // (so each picture says when its lines were taken: Frame::times)
     busy += std::chrono::duration<double>(Clock::now() - ta).count();
     {

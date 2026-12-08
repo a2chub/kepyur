@@ -38,7 +38,7 @@ static double json_number(const std::string &txt, const char *key) {
 int main(int argc, char **argv) {
   std::string file, file_b;
   double offset = NAN, start = 0, seconds = 0, cnr = 0, fs = 40e6, mix = 0;
-  bool frames = false, woven = false, as20 = false, comb = false, only_b = false, select = false;
+  bool frames = false, woven = false, as20 = false, comb = false, smooth = false, only_b = false, select = false;
   int skew = -1;
   DecoderOpts o;
   for (int i = 1; i < argc; i++) {
@@ -54,6 +54,7 @@ int main(int argc, char **argv) {
     else if (k == "--frames") frames = true;
     else if (k == "--woven") woven = true;
     else if (k == "--comb") comb = true;
+    else if (k == "--smooth-lines") smooth = true;
     else if (k == "--no-levels") o.follow_levels = false;
     else if (k == "--no-flywheel") o.flywheel = false;
     else if (k == "--no-hold") o.hold = false;
@@ -210,6 +211,7 @@ int main(int argc, char **argv) {
   o.fields = !woven;
   PictureOpts pic;
   pic.comb = comb;
+  pic.smooth_lines = smooth;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {
     fw = fr.width;

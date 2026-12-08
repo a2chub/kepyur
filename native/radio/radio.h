@@ -108,6 +108,9 @@ public:
   // lines at a time, PictureOpts::strips; HDZero kHdzStripRows picture rows), from the next field or frame on.
   // For a sink that puts a strip on the screen at once: through a queue that shows every picture in turn it only costs.
   void set_strips(bool on) { _strips = on; }
+  // Analog: smooth lines (PictureOpts::smooth_lines): each field's lines in their own place, the lines between
+  // interpolated along edges, instead of every line twice. Within the field (no added delay); in a running watch too.
+  void set_smooth_lines(bool on) { _smooth = on; }
   // HDZero: how many picture rows a strip has, from the next frame on. kHdzStripRows unless said: 80 lines, 1.9 ms
   // of picture, 9 strips a frame.
   static constexpr int kHdzStripRows = 10;
@@ -255,6 +258,7 @@ private:
   std::thread _dsp;
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
+  std::atomic<bool> _smooth{false};   // set_smooth_lines
   std::atomic<bool> _ctr_auto{true};  // set_centre
   std::atomic<double> _ctr_manual{0};
   std::atomic<double> _ctr_now{0};    // Hz the watch in hand adds to its channel's frequency (status)

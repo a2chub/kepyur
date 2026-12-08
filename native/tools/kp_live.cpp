@@ -22,8 +22,11 @@
 //   ... --std auto|ntsc|pal                 analog: the video standard (auto: found from the line period)
 //   ... --centre auto|KHZ                   where the watch takes its carrier from: the band's measured middle
 //                                           (auto, the default), or the channel's frequency moved by KHZ
+//   ... --comb                              analog: the comb filter (Radio::set_comb): one line later, no rainbow fringes
+//   ... --smooth-lines                      analog: smooth lines (Radio::set_smooth_lines) instead of every line twice
 //   ... --commands                          read lines from stdin while running: "centre auto", "centre KHZ",
-//                                           "std auto|ntsc|pal" (as the options above, in a running watch)
+//                                           "std auto|ntsc|pal" (as the options above, in a running watch),
+//                                           "smooth on|off"
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //                                           (HDZero: 960x720 or 720x540)
 //   ... --format legacy|720p60|540p90|540p60|auto   HDZero format (legacy by default)
@@ -88,7 +91,7 @@ int main(int argc, char **argv) {
   hdz::Format format = hdz::Format::Legacy;
 #endif
   Diversity diversity = Diversity::One;
-  bool frames = false, strips = false, frame_headers = false, commands = false;
+  bool frames = false, strips = false, frame_headers = false, commands = false, comb = false, smooth = false;
   int video_std = 0;
   bool centre_auto = true;
   double centre_hz = 0;
@@ -133,6 +136,8 @@ int main(int argc, char **argv) {
       }
     }
     else if (k == "--frame-headers") frame_headers = true;
+    else if (k == "--comb") comb = true;
+    else if (k == "--smooth-lines") smooth = true;
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -145,7 +150,7 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan [analog|hdz|both] [--stop-after SECONDS] | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ] | --survey LO_MHZ HI_MHZ [--dwell MS] | --test RATE_SEL "
-                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--commands] [-v]\n");
+                           "SECONDS] [--format legacy|720p60|540p90|540p60|auto] [--antennas 1|2|best] [--gain DB|auto] [--record SECONDS PREFIX] [--frames [--frame-headers]] [--strips [ROWS]] [--std auto|ntsc|pal] [--centre auto|KHZ] [--comb] [--smooth-lines] [--commands] [-v]\n");
       return 2;
     }
   }
@@ -193,6 +198,8 @@ int main(int argc, char **argv) {
   radio.set_diversity(diversity);
   radio.set_gain(gain);
   radio.set_strips(strips);
+  radio.set_comb(comb);
+  radio.set_smooth_lines(smooth);
   radio.set_video_std(video_std);
   radio.set_centre(centre_auto, centre_hz);
   if (commands)
@@ -223,6 +230,7 @@ int main(int argc, char **argv) {
       const size_t sp = c.find(' ');
       const std::string name = c.substr(0, sp), arg = sp == std::string::npos ? "" : c.substr(sp + 1);
       if (name == "std" && parse_std(arg) >= 0) radio.set_video_std(parse_std(arg));
+      else if (name == "smooth" && (arg == "on" || arg == "off")) radio.set_smooth_lines(arg == "on");
       else if (name == "centre" && parse_centre(arg, centre_auto, centre_hz)) radio.set_centre(centre_auto, centre_hz);
       else std::fprintf(stderr, "command not understood: %s\n", c.c_str());
     }
